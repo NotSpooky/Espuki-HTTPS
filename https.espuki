@@ -297,7 +297,13 @@ core {written HttpsRequest $request} WrittenRequest {
 # --- Answers ---
 
 # The names of the headers are in lowercase.
-Struct [$status NaturalNumber, $headers (List of HttpsHeader), $body (byte list)] → HttpsResponse.
+Struct [
+  $status NaturalNumber,
+  $headers (List of HttpsHeader),
+  $body (byte list),
+  # Why the keys of the connection are weaker than the best ones, when they are.
+  $warning U8String?
+] → HttpsResponse.
 
 core {header U8String $name of HttpsResponse $response} U8String? {
   (first of (response $headers) where {(_ $name) equals name}) match [$none {nothing}, $some {_ $value}]
@@ -527,7 +533,12 @@ core {head end in (byte list) $bytes from NaturalNumber $start} NaturalNumber? {
 
 core {HttpsReading $reading whole with ResponseHead $head} HttpsProgress {
   HttpsProgress [
-    $whole (HttpsResponse [$status (head $status), $headers (head $headers), $body (reading $body)])
+    $whole (HttpsResponse [
+      $status (head $status),
+      $headers (head $headers),
+      $body (reading $body),
+      $warning nothing
+    ])
   ]
 }.
 
@@ -880,16 +891,28 @@ shell {
   ]
 }.
 
+core {HttpsResponse $response through SystemEncryption $agreed} (Result of HttpsResponse or HttpsCause) {succeeded with (response with [$warning (warning about agreed)])}.
+
+# How a connection gets encrypted, such as `{encrypt _ for host "www.example.com"}`.
+core {way to encrypt} Type {
+  ShellBlock [$input SystemStream, $result (Result of SystemEncryption or SystemError)]
+}.
+
 shell {
-  exchange HttpsRequest $request within HttpsLimits $limits through SystemStream $connection
+  exchange HttpsRequest $request within HttpsLimits $limits through SystemStream $connection encrypting with (way to encrypt) $protection
 } (Result of HttpsResponse or HttpsCause) {
-  encrypt connection for host ((request $address) $host); match [
+  protection of connection; match [
     $failed {no answer because _},
-    $succeeded {ask request within limits through connection}
+    $succeeded {
+      _ → agreed.
+      ask request within limits through connection; match [$failed {failed with _}, $succeeded {_ through agreed}]
+    }
   ]
 }.
 
-shell {exchange HttpsRequest $request within HttpsLimits $limits} (Result of HttpsResponse or HttpsCause) {
+shell {
+  exchange HttpsRequest $request within HttpsLimits $limits encrypting with (way to encrypt) $protection
+} (Result of HttpsResponse or HttpsCause) {
   request $address → address.
   ip addresses of (address $host); match [
     $failed {no answer because _},
@@ -898,7 +921,7 @@ shell {exchange HttpsRequest $request within HttpsLimits $limits} (Result of Htt
         $failed {no answer because _},
         $succeeded {
           _ → connection.
-          try {exchange request within limits through connection} finally {make sure to close connection}
+          try {exchange request within limits through connection encrypting with protection} finally {make sure to close connection}
         }
       ]
     }
@@ -915,9 +938,20 @@ core {
   ]
 }.
 
+core {host for HttpsRequest $request} U8String {(request $address) $host}.
+
 # Sends a request and gives its answer.
 shell {answer to HttpsRequest $request within HttpsLimits $limits} (Result of HttpsResponse or HttpsProblem) {
-  async {exchange request within limits} → working.
+  answer to request within limits encrypting with {encrypt _ for host (host for request)}
+}.
+
+# Sends a request through a connection that the caller encrypts in another way than `encrypt _ for host _`. Only a host that cannot do better needs
+# it: `{encrypt _ for host "login.example.com" even with secp384r1}` takes weaker keys. Write the name of the host there and not one that
+# comes from outside, since the certificate of the other side has to be for that name.
+shell {
+  answer to HttpsRequest $request within HttpsLimits $limits encrypting with (way to encrypt) $protection
+} (Result of HttpsResponse or HttpsProblem) {
+  async {exchange request within limits encrypting with protection} → working.
   result of working within (limits $milliseconds) milliseconds → given.
   answer given to request
 }.

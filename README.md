@@ -51,6 +51,7 @@ means that there was none.
 | Function | What it gives |
 | --- | --- |
 | `response $status`, `response $body` | the number and the bytes |
+| `response $warning` | why the keys of the connection are weaker than the ones of ML-KEM-1024, or nothing |
 | `header "content-type" of response` | the value of a header, by its name in lowercase |
 | `text of response`, `json of response` | the body, or why it is not that |
 | `message of problem` | the problem in one line, with the host and without the address, the headers or the body, which can have secrets |
@@ -61,7 +62,11 @@ means that there was none.
 ## Security
 
 - The connection is TLS 1.3 with TLS_AES_256_GCM_SHA384 and keys from ML-KEM-1024, or from X25519MLKEM768 with a server that does not have
-  it. A server without them gives a problem, and the client never tries a weaker encryption.
+  it. A server without them gives a problem, and the client never tries a weaker encryption by itself.
+- `answer to request within limits encrypting with {encrypt _ for host "login.example.com" even with secp384r1}` is for a server that cannot do better.
+  Such a connection has no protection against somebody who keeps a copy of it until a large quantum computer reads it. Write the name of the host in the
+  code, and only for the requests to it. These words of the language stop to compile on 2027-01-27, so they are in the program that needs them and
+  not in this library.
 - The certificate of the server must be for the name of the host, and the system must trust its authority. The variable `SSL_CERT_FILE` of the
   environment can name other authorities, as the tests do.
 - The client reads at most as many bytes as the limits say, and refuses answers whose form is not clear, such as one with two lengths.

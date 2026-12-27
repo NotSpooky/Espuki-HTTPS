@@ -5,6 +5,8 @@ import "json" only [{json value of _}].
 
 import "results" only [{_ then _}, {failed because _}].
 
+import "streams" only [{encrypt _ for host _ trusting _}].
+
 import "typed_json" only [{json from _}, {value of _ in _}].
 
 Struct [
@@ -42,7 +44,9 @@ Struct [
   # A form with files, whose parts have a text or a path with a size.
   $parts (List of OrderedPart)?,
   $milliseconds NaturalNumber,
-  $bytes NaturalNumber
+  $bytes NaturalNumber,
+  # A way of its own to encrypt: the server has to be `localhost`, with a certificate that one of this file signed.
+  $certificates U8String?
 ] → Order.
 
 core {order in (List of U8String) $arguments} (Result of Order) {
@@ -75,7 +79,12 @@ core {request of Order $order} HttpsRequest {
 core {limits of Order $order} HttpsLimits {HttpsLimits [$milliseconds (order $milliseconds), $bytes (order $bytes)]}.
 
 # What the test reads: the status with the headers and the characters of the body, or the message of the problem.
-Struct [$status NaturalNumber, $headers (List of HttpsHeader), $body U8String] → SeenResponse.
+Struct [
+  $status NaturalNumber,
+  $headers (List of HttpsHeader),
+  $body U8String,
+  $warning U8String?
+] → SeenResponse.
 
 Struct [$message U8String, $isTemporary Boolean] → SeenProblem.
 
@@ -85,7 +94,12 @@ core {seen (Result of HttpsResponse or HttpsProblem) $given} Seen {
   given match [
     $succeeded {
       Seen [
-        $answered (SeenResponse [$status (_ $status), $headers (_ $headers), $body (characters of (_ $body))])
+        $answered (SeenResponse [
+          $status (_ $status),
+          $headers (_ $headers),
+          $body (characters of (_ $body)),
+          $warning (_ $warning)
+        ])
       ]
     },
     $failed {
@@ -98,8 +112,16 @@ core {seen (Result of HttpsResponse or HttpsProblem) $given} Seen {
 
 core {line for Seen $seen} TerminalText {TerminalText of ((json from seen) $text)}.
 
+core {file of certificates U8String $path} FilePath {FilePath of path}.
+
 shell {main} Nothing {
   order of this run; match [$failed {throw (_ $message)}, $succeeded {_}] → order.
-  answer to (request of order) within (limits of order) → given.
+  (order $certificates) match [
+    $none {answer to (request of order) within (limits of order)},
+    $some {
+      file of certificates _ → certificates.
+      answer to (request of order) within (limits of order) encrypting with {encrypt _ for host "localhost" trusting certificates}
+    }
+  ] → given.
   print (line for (seen given)).
 }.

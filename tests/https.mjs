@@ -14,7 +14,7 @@ const authority = makeAuthority();
 
 /** Sends a request with the client and gives what it saw: `{ answered }` or `{ problem }`. */
 const ask = (order, environment = { SSL_CERT_FILE: authority.certificate }) => new Promise((resolve, reject) => {
-  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, file: null, parts: null, milliseconds: 5000, bytes: 10_000_000, ...order };
+  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, file: null, parts: null, milliseconds: 5000, bytes: 10_000_000, certificates: null, ...order };
   const child = spawn(program, [JSON.stringify(whole)], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
   const [out, err] = [[], []];
   child.stdout.on('data', (data) => out.push(data));
@@ -114,7 +114,7 @@ test('should send a form with texts and files that Node reads as they were meant
 
 test('should read every form of an answer, however it arrives', async () => {
   const chunked = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\nX-Odd:\t a: b \r\n\r\n5;name="x"\r\nhello\r\n00000C\r\n, two\r\nlines\r\n0\r\nChecksum: x\r\n\r\n';
-  const expected = { status: 200, headers: [{ name: 'transfer-encoding', value: 'Chunked' }, { name: 'x-odd', value: 'a: b' }], body: 'hello, two\r\nlines' };
+  const expected = { status: 200, headers: [{ name: 'transfer-encoding', value: 'Chunked' }, { name: 'x-odd', value: 'a: b' }], body: 'hello, two\r\nlines', warning: null };
   assert.deepEqual((await askRaw(chunked)).answered, expected);
   // One byte after another.
   assert.deepEqual((await askRaw(async (socket) => { socket.setNoDelay(true); for (const byte of Buffer.from(chunked)) { socket.write(Buffer.from([byte])); await pause(1); } })).answered, expected);
@@ -202,6 +202,29 @@ test('should only talk with a server that proves who it is, with the encryption 
   }
   const { problem } = await ask({ url: server.address });
   assert.equal(problem.isTemporary, true);
+});
+
+test('should say when the keys of a connection are weaker than the best ones', async () => {
+  for (const [ecdhCurve, warning] of [['MLKEM1024', null], ['X25519MLKEM768', /^The keys come from X25519MLKEM768 and not from ML-KEM-1024\./]]) {
+    const server = await startStandIn(authority, () => ({ body: 'reached' }), { ecdhCurve });
+    const { answered } = await ask({ url: server.address });
+    await server.stop();
+    if (warning) assert.match(answered.warning, warning); else assert.equal(answered.warning, null);
+  }
+});
+
+test('should encrypt a connection as the caller says, for the host that the caller names', async () => {
+  const server = await startStandIn(authority, () => ({ body: 'reached' }));
+  try {
+    // The authority only counts for the encryption of the caller, and nothing else trusts it.
+    const { answered } = await ask({ url: server.address, certificates: authority.certificate }, {});
+    assert.equal(answered.body, 'reached');
+    assert.match((await ask({ url: server.address }, {})).problem.message, /has no answer: The system refused/);
+    const other = makeAuthority();
+    assert.match((await ask({ url: server.address, certificates: other.certificate })).problem.message, /has no answer: The system refused/);
+  } finally {
+    await server.stop();
+  }
 });
 
 test('should stop at an address or a header that nobody should send', async () => {
