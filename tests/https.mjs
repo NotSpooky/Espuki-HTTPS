@@ -14,7 +14,7 @@ const authority = makeAuthority();
 
 /** Sends a request with the client and gives what it saw: `{ answered }` or `{ problem }`. */
 const ask = (order, environment = { SSL_CERT_FILE: authority.certificate }) => new Promise((resolve, reject) => {
-  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, file: null, milliseconds: 5000, bytes: 10_000_000, ...order };
+  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, file: null, parts: null, milliseconds: 5000, bytes: 10_000_000, ...order };
   const child = spawn(program, [JSON.stringify(whole)], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
   const [out, err] = [[], []];
   child.stdout.on('data', (data) => out.push(data));
@@ -84,6 +84,32 @@ test('should send a file while it reads it, and say when the file or the server 
   const refused = await askRaw((socket) => { socket.write('HTTP/1.1 403 Forbidden\r\ncontent-length: 2\r\n\r\nno'); setTimeout(() => socket.end(), 300); }, { method: 'PUT', file: { path, size: 5_000_001 } });
   assert.deepEqual([refused.answered?.status, refused.answered?.body], [403, 'no'], JSON.stringify(refused));
   rmSync(folder, { recursive: true });
+});
+
+test('should send a form with texts and files that Node reads as they were meant', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'https-'));
+  const path = join(folder, 'large');
+  const content = randomBytes(3_000_000);
+  writeFileSync(path, content);
+  let seen;
+  const server = await startStandIn(authority, async (request, body, bytes) => {
+    assert.equal(Number(request.headers['content-length']), bytes.length);
+    seen = [...await new Response(bytes, { headers: { 'content-type': request.headers['content-type'] } }).formData()];
+    return { body: 'fine' };
+  });
+  const text = (name, value) => ({ name, text: value, path: '', size: 0, fileName: '' });
+  const file = (name, size, fileName) => ({ name, text: null, path, size, fileName });
+  try {
+    const { answered } = await ask({ method: 'POST', url: server.address, parts: [text('purpose', 'ocr'), file('file', 3_000_000, 'Célula "A".pdf'), text('odd "name"', '--0123\r\n--x ñ\r\n'), file('empty', 0, 'x\r\ny')] });
+    assert.equal(answered?.body, 'fine', JSON.stringify(answered));
+    assert.deepEqual(seen.map(([name]) => name), ['purpose', 'file', 'odd "name"', 'empty']);
+    assert.deepEqual([seen[0][1], seen[2][1]], ['ocr', '--0123\r\n--x ñ\r\n']);
+    assert.deepEqual([seen[1][1].name, seen[1][1].type, seen[3][1].name, seen[3][1].size], ['Célula "A".pdf', 'application/pdf', 'x\r\ny', 0]);
+    assert(Buffer.from(await seen[1][1].arrayBuffer()).equals(content));
+  } finally {
+    await server.stop();
+    rmSync(folder, { recursive: true });
+  }
 });
 
 test('should read every form of an answer, however it arrives', async () => {

@@ -8,6 +8,29 @@ import "results" only [{_ then _}, {failed because _}].
 import "typed_json" only [{json from _}, {value of _ in _}].
 
 Struct [
+  $name U8String,
+  $text U8String?,
+  $path U8String,
+  $size NaturalNumber,
+  $fileName U8String
+] → OrderedPart.
+
+core {part OrderedPart $ordered} FormPart {
+  (ordered $text) match [
+    $some {FormPart [$name (ordered $name), $value [$text _]]},
+    $none {
+      HttpsFile [$path (FilePath of (ordered $path)), $size (ordered $size)] → file.
+      FormPart [
+        $name (ordered $name),
+        $value [
+          $file (FormFile [$file file, $name (ordered $fileName), $type "application/pdf"])
+        ]
+      ]
+    }
+  ]
+}.
+
+Struct [
   $method U8String,
   $url U8String,
   $headers (List of HttpsHeader),
@@ -16,6 +39,8 @@ Struct [
   $user U8String?,
   $token U8String?,
   $file (Struct [$path U8String, $size NaturalNumber])?,
+  # A form with files, whose parts have a text or a path with a size.
+  $parts (List of OrderedPart)?,
   $milliseconds NaturalNumber,
   $bytes NaturalNumber
 ] → Order.
@@ -39,7 +64,11 @@ core {request of Order $order} HttpsRequest {
       written with the first (_ $size) bytes of (FilePath of (_ $path)) as its body of type "application/pdf"
     }
   ] → filled.
-  (order $user) match [$none {filled}, $some {filled signed in as "the name" with _}] → signed.
+  (order $parts) match [
+    $none {filled},
+    $some {filled with the parts (_ map {part _}) between "0123456789abcdef"}
+  ] → joined.
+  (order $user) match [$none {joined}, $some {joined signed in as "the name" with _}] → signed.
   (order $token) match [$none {signed}, $some {signed with token _}]
 }.
 

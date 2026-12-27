@@ -42,13 +42,15 @@ Struct [$host U8String, $port (port number), $target U8String] → HttpsAddress.
 # A file whose first bytes go out as a body.
 Struct [$path FilePath, $size NaturalNumber] → HttpsFile.
 
-Sum [$none Nothing, $bytes (byte list), $file HttpsFile] → HttpsBody.
+# A piece of a body.
+Sum [$bytes (byte list), $file HttpsFile] → HttpsPiece.
 
 Struct [
   $method U8String,
   $address HttpsAddress,
   $headers (List of HttpsHeader),
-  $body HttpsBody
+  # The pieces of the body, one after another, or nothing for a request without one.
+  $body (List of HttpsPiece)?
 ] → HttpsRequest.
 
 core {capital letters} (List of Char) {(List of Char) of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}.
@@ -125,12 +127,7 @@ core {address of U8String $written} HttpsAddress {
 
 core {U8String $method request to U8String $url} HttpsRequest {
   assert (((List of Char) of method) all {(capital letters) contains _}) because "The method of a request has only capital letters.".
-  HttpsRequest [
-    $method method,
-    $address (address of url),
-    $headers [],
-    $body (HttpsBody [$none nothing])
-  ]
+  HttpsRequest [$method method, $address (address of url), $headers [], $body nothing]
 }.
 
 core {get U8String $url} HttpsRequest {"GET" request to url}.
@@ -156,16 +153,18 @@ core {HttpsRequest $request with header U8String $name U8String $value} HttpsReq
   ]
 }.
 
-core {HttpsRequest $request with body (byte list) $body of type U8String $type} HttpsRequest {
-  (request with header "content-type" type) with [$body (HttpsBody [$bytes body])]
-}.
+core {
+  HttpsRequest $request with the pieces (List of HttpsPiece) $pieces as its body of type U8String $type
+} HttpsRequest {(request with header "content-type" type) with [$body pieces]}.
+
+core {HttpsRequest $request with body (byte list) $body of type U8String $type} HttpsRequest {request with the pieces [HttpsPiece [$bytes body]] as its body of type type}.
 
 # The first bytes of a file as the body. They go out while the program reads them, so a large file needs little memory. The size is a part of
 # the head, so a file that has fewer bytes by then gives a problem.
 core {
   HttpsRequest $request with the first NaturalNumber $size bytes of FilePath $path as its body of type U8String $type
 } HttpsRequest {
-  (request with header "content-type" type) with [$body (HttpsBody [$file (HttpsFile [$path path, $size size])])]
+  request with the pieces [HttpsPiece [$file (HttpsFile [$path path, $size size])]] as its body of type type
 }.
 
 core {HttpsRequest $request with json JsonText $json} HttpsRequest {request with body (utf8 bytes of (json $text)) of type "application/json"}.
@@ -193,6 +192,62 @@ core {HttpsRequest $request with form (List of FormField) $fields} HttpsRequest 
   request with body (utf8 bytes of (form of fields)) of type "application/x-www-form-urlencoded"
 }.
 
+# A part of a form that can have files: a text, or a file with the name and the type that the other side gets.
+Struct [$file HttpsFile, $name U8String, $type U8String] → FormFile.
+
+Struct [$name U8String, $value (Sum [$text U8String, $file FormFile])] → FormPart.
+
+# A name inside of quotes in the head of a part, as browsers write it.
+core {U8String $name for the head of a part} U8String {
+  [["\"", "%22"], ["\r", "%0D"], ["\n", "%0A"]] fold from name {((_ $accumulated) split by ((_ $item) at 0)) separated by ((_ $item) at 1)}
+}.
+
+core {pieces of FormPart $part after U8String $boundary} (List of HttpsPiece) {
+  [
+    "--",
+    boundary,
+    "\r\ncontent-disposition: form-data; name=\"",
+    (part $name) for the head of a part,
+    "\""
+  ] separated by "" → start.
+  (part $value) match [
+    $text {
+      [
+        HttpsPiece [$bytes (utf8 bytes of ([start, "\r\n\r\n", _, "\r\n"] separated by ""))]
+      ]
+    },
+    $file {
+      _ → sent.
+      assert (((List of Char) of (sent $type)) all {_ can be in a header}) because "The type of a file has only characters of ASCII, without line breaks.".
+      [
+        start,
+        "; filename=\"",
+        (sent $name) for the head of a part,
+        "\"\r\ncontent-type: ",
+        sent $type,
+        "\r\n\r\n"
+      ] separated by "" → head.
+      [
+        HttpsPiece [$bytes (utf8 bytes of head)],
+        HttpsPiece [$file (sent $file)],
+        HttpsPiece [$bytes (utf8 bytes of "\r\n")]
+      ]
+    }
+  ]
+}.
+
+# A form that can have files (`multipart/form-data`). The boundary is a text that is in none of the parts, such as 32 random digits.
+core {
+  HttpsRequest $request with the parts (List of FormPart) $parts between U8String $boundary
+} HttpsRequest {
+  (List of Char) of boundary → characters.
+  assert ((((length of characters) at least 16) and ((length of characters) at most 70)) and (characters all {(letters and digits) contains _})) because "A boundary has from 16 to 70 letters and digits, chosen at random.".
+  (flattened (parts map {pieces of _ after boundary})) followed by [
+    HttpsPiece [$bytes (utf8 bytes of (["--", boundary, "--\r\n"] separated by ""))]
+  ] → pieces.
+  request with the pieces pieces as its body of type ("multipart/form-data; boundary=" joined with boundary)
+}.
+
 # The header for a name with a secret ("Basic" of HTTP).
 core {HttpsRequest $request signed in as U8String $name with U8String $secret} HttpsRequest {
   request with header "authorization" ("Basic " joined with (base64 text of (utf8 bytes of ([name, secret] separated by ":"))))
@@ -207,24 +262,36 @@ core {host of HttpsAddress $address} U8String {
   ]
 }.
 
-# The bytes of a request before the ones of a file.
-core {written HttpsRequest $request} (byte list) {
-  (request $body) match [$none {nothing}, $bytes {length of _}, $file {_ $size}] → (NaturalNumber?) length.
-  length match [
+core {size of HttpsPiece $piece} NaturalNumber {piece match [$bytes {length of _}, $file {_ $size}]}.
+
+# The bytes of a request until its first file, and the pieces after them.
+Struct [$start (byte list), $rest (List of HttpsPiece)] → WrittenRequest.
+
+core {written HttpsRequest $request} WrittenRequest {
+  (request $body) match [
     $none {(List of U8String) of []},
-    $some {["content-length: " joined with (U8String of _)]}
-  ] → size.
+    $some {
+      _ fold from (NaturalNumber of 0) {((_ $accumulated) plus (size of (_ $item)))!} → size.
+      ["content-length: " joined with (U8String of size)]
+    }
+  ] → length.
   [
     [
       [request $method, (request $address) $target, "HTTP/1.1"] separated by " ",
       "host: " joined with (host of (request $address))
     ],
     (request $headers) map {[_ $name, _ $value] separated by ": "},
-    size,
+    length,
     ["accept-encoding: identity", "connection: close", "", ""]
   ] → lines.
   utf8 bytes of ((flattened lines) separated by "\r\n") → head.
-  (request $body) match [[$none, $file] {head}, $bytes {head followed by _}]
+  (request $body) match [$none {(List of HttpsPiece) of []}, $some {_}] → pieces.
+  # The first bytes go out together with the head, in one packet when they are short.
+  (first of pieces) match [$none {nothing}, $some {_ match [$bytes {_}, $file {nothing}]}] → ((byte list)?) together.
+  together match [
+    $none {WrittenRequest [$start head, $rest pieces]},
+    $some {WrittenRequest [$start (head followed by _), $rest (pieces without first 1)]}
+  ]
 }.
 
 # --- Answers ---
@@ -755,12 +822,34 @@ shell {send HttpsFile $sent through SystemStream $connection} (Result of Nothing
   ]
 }.
 
-shell {send HttpsRequest $request through SystemStream $connection} (Result of Nothing or SendingProblem) {
-  write (written request) to connection; match [
-    $failed {not sent because of the connection _},
-    $succeeded {
-      (request $body) match [[$none, $bytes] {sent}, $file {send _ through connection}]
+core {rest of (List of HttpsPiece) $pieces} (List of HttpsPiece) {pieces without first 1}.
+
+shell {send HttpsPiece $piece through SystemStream $connection} (Result of Nothing or SendingProblem) {
+  piece match [
+    $file {send _ through connection},
+    $bytes {
+      write _ to connection; match [$failed {not sent because of the connection _}, $succeeded {sent}]
     }
+  ]
+}.
+
+shell {send each of (List of HttpsPiece) $pieces through SystemStream $connection} (Result of Nothing or SendingProblem) {
+  (first of pieces) match [
+    $none {sent},
+    $some {
+      send _ through connection; match [
+        $failed {failed with _},
+        $succeeded {send each of (rest of pieces) through connection}
+      ]
+    }
+  ]
+}.
+
+shell {send HttpsRequest $request through SystemStream $connection} (Result of Nothing or SendingProblem) {
+  written request → written.
+  write (written $start) to connection; match [
+    $failed {not sent because of the connection _},
+    $succeeded {send each of (written $rest) through connection}
   ]
 }.
 

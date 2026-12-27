@@ -36,6 +36,7 @@ Copy the library into a project with `espuki library add <folder> https <address
 | `request with json (json from value)` | a value as JSON |
 | `request with body bytes of type "application/pdf"` | any bytes |
 | `request with the first 5000 bytes of path as its body of type "application/pdf"` | the start of a file, or all of it with its size. It goes out while the program reads it, so 50 MB need 9 MB of memory |
+| `request with the parts [FormPart [$name "purpose", $value [$text "ocr"]], ...] between boundary` | a form that can have files, as `multipart/form-data`. `$file` takes a `FormFile`, whose file goes out as above. The boundary is a text of digits and letters that you choose at random |
 | `request with token token` | the token that a service gave |
 | `request signed in as name with secret` | a name with its secret ("Basic") |
 
