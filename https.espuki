@@ -1,0 +1,728 @@
+# A client for HTTPS: it sends a request to another system and gives its answer, in HTTP/1.1 over TLS 1.3.
+#
+#   answer to ((get "https://api.example.com/things?page=2") with header "accept" "application/json") within (usual limits); match [
+#     $failed {throw (message of _)},
+#     $succeeded {things in _; match [...]}
+#   ]
+#
+# - An answer with a status such as 404 is an answer. A problem is that there was no answer that this could read.
+# - Each request has its own connection, which ends with it. The client follows no redirection and keeps no cookies.
+# - The other side proves with a certificate that it is the host. `encrypt _ for host _` of the module "streams" says which keys and
+#   ciphers count. The variable SSL_CERT_FILE of the environment can name other certificates to trust, such as the ones of a test.
+# - A problem names the host and never the rest of the address, the headers or the body, which can have secrets.
+#
+# This file uses only the standard library.
+import "algorithms" only [{_ ends with _}, {_ starts with _}, {_ stripped where _}].
+
+import "encodings" only [
+  {base64 text of _},
+  {hexadecimal digits},
+  {hexadecimal text of _},
+  {number of _ in base _},
+  {numbers of _ in _}
+].
+
+import "json" only [Json, JsonText, {json value of _}].
+
+import "results" only [{failed because _}, {failed with _}, {succeeded with _}].
+
+import "streams".
+
+import "texts" only [{lowercase of _}].
+
+import "time" only [TimeLimit, {result of _ within _ milliseconds}].
+
+# --- Requests ---
+
+Struct [$name U8String, $value U8String] → HttpsHeader.
+
+# Where a request goes: the computer, its port, and what comes after them in the address, such as `/things?page=2`.
+Struct [$host U8String, $port (port number), $target U8String] → HttpsAddress.
+
+Struct [
+  $method U8String,
+  $address HttpsAddress,
+  $headers (List of HttpsHeader),
+  $body ((byte list)?)
+] → HttpsRequest.
+
+core {capital letters} (List of Char) {(List of Char) of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}.
+
+core {letters and digits} (List of Char) {
+  (capital letters) followed by ((List of Char) of "abcdefghijklmnopqrstuvwxyz0123456789")
+}.
+
+core {signs of a host} (List of Char) {(letters and digits) followed by ((List of Char) of "-.")}.
+
+# Whether a character can be in an address as it is: the ones of ASCII from `!` to `~`.
+core {Char $character can be in an address} Boolean {
+  NaturalNumber of character → code.
+  (code at least 33) and (code at most 126)
+}.
+
+# The port of an address, from the parts of `host:port`.
+core {port in (List of U8String) $parts} (port number)? {
+  ((length of parts) equals 1) match [
+    $true {((port number)?) [$some 443]},
+    $false {
+      (((length of parts) equals 2) and ((length of ((List of Char) of (parts at 1))) at most 5)) match [
+        $false {nothing},
+        $true {
+          (Integer from (parts at 1)) match [
+            $none {nothing},
+            $some {
+              ((_ at least 1) and (_ at most 65535)) match [$true {((port number) of _)!}, $false {nothing}]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+# What comes after the host of an address, without the part after `#`, which is only for a browser.
+core {target in U8String $rest} U8String {
+  (rest split by "#") at 0 → target.
+  (target starts with "/") match [$true {target}, $false {"/" joined with target}]
+}.
+
+# The address in a text such as `https://api.example.com:8443/things?page=2`, or nothing for any other form.
+core {https address U8String $written} HttpsAddress? {
+  ((written starts with "https://") and (((List of Char) of written) all {_ can be in an address})) match [
+    $false {nothing},
+    $true {
+      U8String of (((List of Char) of written) without first 8) → rest.
+      (((((rest split by "/") at 0) split by "?") at 0) split by "#") at 0 → authority.
+      authority split by ":" → parts.
+      parts at 0 → host.
+      (List of Char) of host → characters.
+      (port in parts) match [
+        $none {nothing},
+        $some {
+          (((length of characters) greater than 0) and (characters all {(signs of a host) contains _})) match [
+            $false {nothing},
+            $true {
+              ((List of Char) of rest) without first (length of ((List of Char) of authority)) → after.
+              HttpsAddress [$host host, $port _, $target (target in (U8String of after))]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+core {address of U8String $written} HttpsAddress {
+  https address written → found.
+  assert (not (found equals nothing)) because "The address of a request has the form https://host:port/path?query, with only characters of ASCII.".
+  found!
+}.
+
+core {U8String $method request to U8String $url} HttpsRequest {
+  assert (((List of Char) of method) all {(capital letters) contains _}) because "The method of a request has only capital letters.".
+  HttpsRequest [$method method, $address (address of url), $headers [], $body nothing]
+}.
+
+core {get U8String $url} HttpsRequest {"GET" request to url}.
+
+core {signs of a header name} (List of Char) {(letters and digits) followed by ((List of Char) of "!#$%&'*+-.^_`|~")}.
+
+core {U8String $name is a header name} Boolean {
+  (List of Char) of name → characters.
+  ((length of characters) greater than 0) and (characters all {(signs of a header name) contains _})
+}.
+
+# Whether a character can be in the value of a header. A line break would start another header.
+core {Char $character can be in a header} Boolean {
+  NaturalNumber of character → code.
+  (code at least 32) and (code at most 126)
+}.
+
+core {HttpsRequest $request with header U8String $name U8String $value} HttpsRequest {
+  assert (name is a header name) because "The name of a header has only letters, digits and some signs.".
+  assert (((List of Char) of value) all {_ can be in a header}) because "The value of a header has only characters of ASCII, without line breaks.".
+  request with [
+    $headers ((request $headers) followed by [HttpsHeader [$name name, $value value]])
+  ]
+}.
+
+core {HttpsRequest $request with body (byte list) $body of type U8String $type} HttpsRequest {(request with header "content-type" type) with [$body body]}.
+
+core {HttpsRequest $request with json JsonText $json} HttpsRequest {request with body (utf8 bytes of (json $text)) of type "application/json"}.
+
+# A name with its value, for a form or for what comes after the `?` of an address.
+Struct [$name U8String, $value U8String] → FormField.
+
+core {bytes that stay as they are} (byte list) {utf8 bytes of ((U8String of (letters and digits)) joined with "-._~")}.
+
+core {written byte (byte) $value} U8String {
+  ((bytes that stay as they are) contains value) match [
+    $true {(text from [value])!},
+    $false {"%" joined with (hexadecimal text of [value])}
+  ]
+}.
+
+# A text with `%` and a number for each byte that has a meaning in an address or in a form.
+core {U8String $text for an address} U8String {((utf8 bytes of text) map {written byte _}) separated by ""}.
+
+core {form of (List of FormField) $fields} U8String {
+  (fields map {[(_ $name) for an address, "=", (_ $value) for an address] separated by ""}) separated by "&"
+}.
+
+core {HttpsRequest $request with form (List of FormField) $fields} HttpsRequest {
+  request with body (utf8 bytes of (form of fields)) of type "application/x-www-form-urlencoded"
+}.
+
+# The header for a name with a secret ("Basic" of HTTP).
+core {HttpsRequest $request signed in as U8String $name with U8String $secret} HttpsRequest {
+  request with header "authorization" ("Basic " joined with (base64 text of (utf8 bytes of ([name, secret] separated by ":"))))
+}.
+
+core {HttpsRequest $request with token U8String $token} HttpsRequest {request with header "authorization" ("Bearer " joined with token)}.
+
+core {host of HttpsAddress $address} U8String {
+  ((address $port) equals 443) match [
+    $true {address $host},
+    $false {[address $host, U8String of (Integer of (address $port))] separated by ":"}
+  ]
+}.
+
+# The bytes of a request.
+core {written HttpsRequest $request} (byte list) {
+  (request $body) match [
+    $none {(List of U8String) of []},
+    $some {["content-length: " joined with (U8String of (length of _))]}
+  ] → size.
+  [
+    [
+      [request $method, (request $address) $target, "HTTP/1.1"] separated by " ",
+      "host: " joined with (host of (request $address))
+    ],
+    (request $headers) map {[_ $name, _ $value] separated by ": "},
+    size,
+    ["accept-encoding: identity", "connection: close", "", ""]
+  ] → lines.
+  utf8 bytes of ((flattened lines) separated by "\r\n") → head.
+  (request $body) match [$none {head}, $some {head followed by _}]
+}.
+
+# --- Answers ---
+
+# The names of the headers are in lowercase.
+Struct [$status NaturalNumber, $headers (List of HttpsHeader), $body (byte list)] → HttpsResponse.
+
+core {header U8String $name of HttpsResponse $response} U8String? {
+  (first of (response $headers) where {(_ $name) equals name}) match [$none {nothing}, $some {_ $value}]
+}.
+
+core {text of HttpsResponse $response} (Result of U8String) {
+  (text from (response $body)) match [
+    $none {failed because "The answer is not a text in UTF-8."},
+    $some {[$succeeded _]}
+  ]
+}.
+
+core {json of HttpsResponse $response} (Result of Json) {text of response; match [$failed {[$failed _]}, $succeeded {json value of _}]}.
+
+# How long a whole request can take, and how many bytes the body of its answer can have.
+Struct [$milliseconds NaturalNumber, $bytes NaturalNumber] → HttpsLimits.
+
+core {usual limits} HttpsLimits {HttpsLimits [$milliseconds 30000, $bytes 10000000]}.
+
+# Why there is no answer.
+Sum [
+  # There is no connection to the host, or the host did not prove who it is.
+  $connection SystemError,
+  # It did not answer in time.
+  $late TimeLimit,
+  # What it sent has not the form of HTTP, or ended before it was whole.
+  $form U8String,
+  # The answer is larger than this many bytes.
+  $large NaturalNumber
+] → HttpsCause.
+
+Struct [$host U8String, $cause HttpsCause] → HttpsProblem.
+
+core {message of HttpsProblem $problem} U8String {
+  (problem $cause) match [
+    $connection {message of _},
+    $late {
+      ["it did not answer within ", U8String of (_ $milliseconds), " milliseconds"] separated by ""
+    },
+    $form {_},
+    $large {["its answer has more than ", U8String of _, " bytes"] separated by ""}
+  ] → cause.
+  ["The request to ", problem $host, " has no answer: ", cause] separated by ""
+}.
+
+# Whether the same request can work later. The other side can have done what the request asked for, so do not repeat one that must
+# happen only once.
+core {HttpsProblem $problem is temporary} Boolean {(problem $cause) match [[$connection, $late] {true}, [$form, $large] {false}]}.
+
+# --- Reading an answer ---
+
+# What comes next in the body of an answer.
+Sum [
+  # This many bytes, and then the answer is whole.
+  $sized NaturalNumber,
+  # Everything until the connection ends.
+  $untilEnd Nothing,
+  # The line with the size of a piece, a piece of which this many bytes are missing, and the line break after it.
+  $size Nothing,
+  $piece NaturalNumber,
+  $pieceEnd Nothing,
+  # The lines after the last piece.
+  $trailers Nothing
+] → BodyPart.
+
+Struct [$status NaturalNumber, $headers (List of HttpsHeader), $part BodyPart] → ResponseHead.
+
+# What arrived of an answer: the bytes that wait, from a position on, the head once it is whole, and the body until now.
+Struct [
+  $isHead Boolean,
+  $limit NaturalNumber,
+  $waiting (byte list),
+  $position NaturalNumber,
+  $head ResponseHead?,
+  $body (byte list)
+] → HttpsReading.
+
+Sum [$more HttpsReading, $whole HttpsResponse, $refused HttpsCause] → HttpsProgress.
+
+core {reading of the answer to HttpsRequest $request within HttpsLimits $limits} HttpsReading {
+  HttpsReading [
+    $isHead ((request $method) equals "HEAD"),
+    $limit (limits $bytes),
+    $waiting [],
+    $position 0,
+    $head nothing,
+    $body []
+  ]
+}.
+
+core {wrong form U8String $problem} HttpsProgress {HttpsProgress [$refused (HttpsCause [$form problem])]}.
+
+core {too large for HttpsReading $reading} HttpsProgress {HttpsProgress [$refused (HttpsCause [$large (reading $limit)])]}.
+
+# The most bytes of the lines before the body, and of one line inside of it.
+core {longest head} NaturalNumber {65536}.
+
+core {longest line} NaturalNumber {4096}.
+
+# Where the next line break is, from a position on.
+core {line end in (byte list) $bytes from NaturalNumber $position} NaturalNumber? {
+  (position less than (length of bytes)) match [
+    $false {nothing},
+    $true {
+      ((bytes at position) equals 10) match [$true {position}, $false {line end in bytes from (position plus 1)!}]
+    }
+  ]
+}.
+
+core {(byte list) $bytes from NaturalNumber $start until NaturalNumber $end} (byte list) {first (end minus start)! of (bytes without first start)}.
+
+# Bytes as characters, one for each byte, which no byte can break.
+core {characters of (byte list) $bytes} U8String {U8String of (bytes map {(Char of (NaturalNumber of _))!})}.
+
+core {U8String $line without its end} U8String {
+  (line ends with "\r") match [$true {U8String of (((List of Char) of line) without last 1)}, $false {line}]
+}.
+
+core {Char $character is a blank of a header} Boolean {(character equals " ") or (character equals "\t")}.
+
+core {header in U8String $line} HttpsHeader? {
+  line split by ":" → parts.
+  (((length of parts) at least 2) and ((parts at 0) is a header name)) match [
+    $false {nothing},
+    $true {
+      (List of Char) of ((parts without first 1) separated by ":") → value.
+      HttpsHeader [
+        $name (lowercase of (parts at 0)),
+        $value (U8String of (value stripped where {_ is a blank of a header}))
+      ]
+    }
+  ]
+}.
+
+# The number in a text with digits, which has at most 15 of them.
+core {size in U8String $text} NaturalNumber? {
+  (List of Char) of text → characters.
+  length of characters → count.
+  (((count at least 1) and (count at most 15)) and (characters all {((List of Char) of "0123456789") contains _})) match [$true {(NaturalNumber of (Integer from text)!)!}, $false {nothing}]
+}.
+
+# The status in the first line of an answer, such as `HTTP/1.1 200 OK`.
+core {status in U8String $line} NaturalNumber? {
+  line split by " " → parts.
+  (((length of parts) at least 2) and ((parts at 0) starts with "HTTP/1.")) match [
+    $true {
+      ((length of ((List of Char) of (parts at 1))) equals 3) match [$true {size in (parts at 1)}, $false {nothing}]
+    },
+    $false {nothing}
+  ]
+}.
+
+core {values of U8String $name in (List of HttpsHeader) $headers} (List of U8String) {(headers keep {(_ $name) equals name}) map {_ $value}}.
+
+# How the body of an answer goes on when its headers have a length, or nothing about it.
+core {body part with the lengths (List of U8String) $sizes} (Result of BodyPart or U8String) {
+  (first of sizes) match [
+    $none {succeeded with (BodyPart [$untilEnd nothing])},
+    $some {
+      _ → written.
+      (size in written) match [
+        $none {failed with "the length of its answer is not a number"},
+        $some {
+          (sizes all {_ equals written}) match [
+            $true {succeeded with (BodyPart [$sized _])},
+            $false {failed with "its answer has two lengths"}
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+# How the body of an answer goes on, by its status and its headers.
+core {
+  body part after NaturalNumber $status with (List of HttpsHeader) $headers for a head Boolean $isHead
+} (Result of BodyPart or U8String) {
+  values of "transfer-encoding" in headers → encodings.
+  values of "content-length" in headers → sizes.
+  (isHead or ((status equals 204) or (status equals 304))) match [
+    $true {succeeded with (BodyPart [$sized 0])},
+    $false {
+      ((length of encodings) equals 0) match [
+        $true {body part with the lengths sizes},
+        $false {
+          (((encodings map {lowercase of _}) equals ["chunked"]) and ((length of sizes) equals 0)) match [
+            $true {succeeded with (BodyPart [$size nothing])},
+            $false {failed with "the headers do not say how long its answer is"}
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+core {head in (List of U8String) $lines for a head Boolean $isHead} (Result of ResponseHead or U8String) {
+  (lines without first 1) map {header in _} → found.
+  (status in (lines at 0)) match [
+    $none {failed with "its answer does not start as one of HTTP/1.1"},
+    $some {
+      _ → status.
+      (found all {not (_ equals nothing)}) match [
+        $false {failed with "a header of its answer has no name"},
+        $true {
+          found map {_!} → headers.
+          body part after status with headers for a head isHead; match [
+            $failed {failed with _},
+            $succeeded {succeeded with (ResponseHead [$status status, $headers headers, $part _])}
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+# Where the head ends: after the first empty line, from the start of a line on.
+core {head end in (byte list) $bytes from NaturalNumber $start} NaturalNumber? {
+  (line end in bytes from start) match [
+    $none {nothing},
+    $some {
+      _ → end.
+      (end plus 1)! → next.
+      ((end equals start) or (((end minus start)! equals 1) and ((bytes at start) equals 13))) match [$true {next}, $false {head end in bytes from next}]
+    }
+  ]
+}.
+
+core {HttpsReading $reading whole with ResponseHead $head} HttpsProgress {
+  HttpsProgress [
+    $whole (HttpsResponse [$status (head $status), $headers (head $headers), $body (reading $body)])
+  ]
+}.
+
+core {
+  HttpsReading $reading at NaturalNumber $position expecting BodyPart $part of ResponseHead $head
+} HttpsReading {reading with [$position position, $head (head with [$part part])]}.
+
+# A reading that needs more bytes, without the ones that it used.
+core {HttpsReading $reading waiting for more} HttpsProgress {
+  HttpsProgress [
+    $more (reading with [$waiting ((reading $waiting) without first (reading $position)), $position 0])
+  ]
+}.
+
+core {progress of HttpsReading $reading before its head} HttpsProgress {
+  reading $waiting → waiting.
+  (head end in waiting from 0) match [
+    $none {
+      ((length of waiting) greater than (longest head)) match [
+        $true {wrong form "its answer has too many headers"},
+        $false {reading waiting for more}
+      ]
+    },
+    $some {
+      _ → end.
+      ((characters of (first end of waiting)) split by "\n") map {_ without its end} → lines.
+      # The empty line is not a header, nor what comes after the last line break.
+      head in (lines without last 2) for a head (reading $isHead); match [
+        $failed {wrong form _},
+        $succeeded {
+          _ → head.
+          ((head $status) less than 200) match [
+            # An answer before the one that counts, such as "100 Continue".
+            $true {
+              progress of (reading with [$waiting (waiting without first end)]) before its head
+            },
+            $false {progress of (reading with [$position end, $head head])}
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+core {hexadecimal size in U8String $line} NaturalNumber? {
+  # An extension can come after `;`.
+  ((List of Char) of (lowercase of ((line split by ";") at 0))) stripped where {_ is a blank of a header} → characters.
+  length of characters → count.
+  ((count at least 1) and (count at most 12)) match [
+    $false {nothing},
+    $true {
+      (numbers of characters in (hexadecimal digits)) match [$none {nothing}, $some {number of _ in base 16}]
+    }
+  ]
+}.
+
+# Goes on after the line with the size of a piece.
+core {
+  progress of HttpsReading $reading at NaturalNumber $next after the size U8String $line of ResponseHead $head
+} HttpsProgress {
+  (hexadecimal size in line) match [
+    $none {wrong form "the size of a piece of its answer is not a number"},
+    $some {
+      _ → size.
+      (size equals 0) match [
+        $true {progress of (reading at next expecting (BodyPart [$trailers nothing]) of head)},
+        $false {
+          (((length of (reading $body)) plus size)! greater than (reading $limit)) match [
+            $true {too large for reading},
+            $false {progress of (reading at next expecting (BodyPart [$piece size]) of head)}
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+# Goes on with a line between the pieces of a body.
+core {
+  progress of HttpsReading $reading at the line for BodyPart $part of ResponseHead $head
+} HttpsProgress {
+  reading $waiting → waiting.
+  reading $position → start.
+  (line end in waiting from start) match [
+    $none {
+      (((length of waiting) minus start)! greater than (longest line)) match [
+        $true {wrong form "a line between the pieces of its answer is too long"},
+        $false {reading waiting for more}
+      ]
+    },
+    $some {
+      _ → end.
+      (end plus 1)! → next.
+      (characters of (waiting from start until end)) without its end → line.
+      part match [
+        $size {progress of reading at next after the size line of head},
+        $pieceEnd {
+          (line equals "") match [
+            $true {progress of (reading at next expecting (BodyPart [$size nothing]) of head)},
+            $false {wrong form "a piece of its answer is longer than its size"}
+          ]
+        },
+        [$trailers, $sized, $untilEnd, $piece] {
+          (line equals "") match [
+            $true {reading whole with head},
+            $false {progress of (reading at next expecting part of head)}
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+core {the smaller of NaturalNumber $first and NaturalNumber $second} NaturalNumber {(first less than second) match [$true {first}, $false {second}]}.
+
+# Goes on with the bytes that arrived.
+core {progress of HttpsReading $reading} HttpsProgress {
+  (reading $head) match [
+    $none {progress of reading before its head},
+    $some {
+      _ → head.
+      reading $waiting → waiting.
+      reading $position → start.
+      ((length of waiting) minus start)! → available.
+      (head $part) match [
+        $sized {
+          _ → size.
+          the smaller of size and available → taken.
+          (size minus taken)! → left.
+          reading with [
+            $body ((reading $body) followed by (waiting from start until (start plus taken)!)),
+            $waiting [],
+            $position 0
+          ] → next.
+          (((length of (reading $body)) plus size)! greater than (reading $limit)) match [
+            $true {too large for reading},
+            $false {
+              (left equals 0) match [
+                $true {next whole with head},
+                $false {HttpsProgress [$more (next at 0 expecting (BodyPart [$sized left]) of head)]}
+              ]
+            }
+          ]
+        },
+        $untilEnd {
+          (((length of (reading $body)) plus available)! greater than (reading $limit)) match [
+            $true {too large for reading},
+            $false {
+              HttpsProgress [
+                $more (reading with [
+                  $body ((reading $body) followed by (waiting without first start)),
+                  $waiting [],
+                  $position 0
+                ])
+              ]
+            }
+          ]
+        },
+        $piece {
+          _ → size.
+          the smaller of size and available → taken.
+          (size minus taken)! → left.
+          (start plus taken)! → position.
+          reading with [$body ((reading $body) followed by (waiting from start until position))] → next.
+          (left equals 0) match [
+            $true {
+              progress of (next at position expecting (BodyPart [$pieceEnd nothing]) of head)
+            },
+            $false {(next at position expecting (BodyPart [$piece left]) of head) waiting for more}
+          ]
+        },
+        [$size, $pieceEnd, $trailers] {progress of reading at the line for (head $part) of head}
+      ]
+    }
+  ]
+}.
+
+core {progress of HttpsReading $reading with (byte list) $arrived} HttpsProgress {progress of (reading with [$waiting ((reading $waiting) followed by arrived)])}.
+
+# What an answer is when the connection ends.
+core {end of HttpsReading $reading} HttpsProgress {
+  (reading $head) match [
+    $none {wrong form "the connection ended before its answer"},
+    $some {
+      _ → head.
+      (head $part) match [
+        $untilEnd {reading whole with head},
+        [$sized, $size, $piece, $pieceEnd, $trailers] {wrong form "the connection ended in the middle of its answer"}
+      ]
+    }
+  ]
+}.
+
+# --- The connection ---
+
+core {rest of (List of U8String) $addresses} (List of U8String) {addresses without first 1}.
+
+core {no address of U8String $host} SystemError {
+  SystemError [
+    $operation "connect",
+    $subject host,
+    $code nothing,
+    $message "The host has no address."
+  ]
+}.
+
+# Connects to the first address of a host that answers, or gives the problem of the last one.
+shell {
+  connect to one of (List of U8String) $addresses at (port number) $remotePort after SystemError $problem
+} (Result of SystemStream or SystemError) {
+  (first of addresses) match [
+    $none {failed with problem},
+    $some {
+      connect to _ at remotePort; match [
+        $failed {connect to one of (rest of addresses) at remotePort after _},
+        $succeeded {succeeded with _}
+      ]
+    }
+  ]
+}.
+
+core {no answer because HttpsCause $cause} (Result of HttpsResponse or HttpsCause) {failed with cause}.
+
+core {no answer because SystemError $problem} (Result of HttpsResponse or HttpsCause) {failed with (HttpsCause [$connection problem])}.
+
+core {progress of HttpsReading $reading after (byte list)? $arrived} HttpsProgress {arrived match [$none {end of reading}, $some {progress of reading with _}]}.
+
+shell {read HttpsReading $reading from SystemStream $connection} (Result of HttpsResponse or HttpsCause) {
+  next bytes of connection; match [
+    $failed {no answer because _},
+    $succeeded {
+      progress of reading after _; match [
+        $more {read _ from connection},
+        $whole {succeeded with _},
+        $refused {no answer because _}
+      ]
+    }
+  ]
+}.
+
+shell {
+  exchange HttpsRequest $request within HttpsLimits $limits through SystemStream $connection
+} (Result of HttpsResponse or HttpsCause) {
+  encrypt connection for host ((request $address) $host); match [
+    $failed {no answer because _},
+    $succeeded {
+      write (written request) to connection; match [
+        $failed {no answer because _},
+        $succeeded {read (reading of the answer to request within limits) from connection}
+      ]
+    }
+  ]
+}.
+
+shell {exchange HttpsRequest $request within HttpsLimits $limits} (Result of HttpsResponse or HttpsCause) {
+  request $address → address.
+  ip addresses of (address $host); match [
+    $failed {no answer because _},
+    $succeeded {
+      connect to one of _ at (address $port) after (no address of (address $host)); match [
+        $failed {no answer because _},
+        $succeeded {
+          _ → connection.
+          try {exchange request within limits through connection} finally {make sure to close connection}
+        }
+      ]
+    }
+  ]
+}.
+
+core {
+  answer (Result of (Result of HttpsResponse or HttpsCause) or TimeLimit) $given to HttpsRequest $request
+} (Result of HttpsResponse or HttpsProblem) {
+  given match [$failed {no answer because (HttpsCause [$late _])}, $succeeded {_}] → answered.
+  answered match [
+    $succeeded {succeeded with _},
+    $failed {failed with (HttpsProblem [$host (host of (request $address)), $cause _])}
+  ]
+}.
+
+# Sends a request and gives its answer.
+shell {answer to HttpsRequest $request within HttpsLimits $limits} (Result of HttpsResponse or HttpsProblem) {
+  async {exchange request within limits} → working.
+  result of working within (limits $milliseconds) milliseconds → given.
+  answer given to request
+}.

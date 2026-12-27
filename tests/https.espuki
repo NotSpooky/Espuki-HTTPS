@@ -1,0 +1,69 @@
+# Sends one request with the client for HTTPS and prints the answer in JSON. `https.mjs` starts it with the request in JSON.
+import "../https.espuki".
+
+import "json" only [{json value of _}].
+
+import "results" only [{_ then _}, {failed because _}].
+
+import "typed_json" only [{json from _}, {value of _ in _}].
+
+Struct [
+  $method U8String,
+  $url U8String,
+  $headers (List of HttpsHeader),
+  $form ((List of FormField)?),
+  $json U8String?,
+  $user U8String?,
+  $token U8String?,
+  $milliseconds NaturalNumber,
+  $bytes NaturalNumber
+] → Order.
+
+core {order in (List of U8String) $arguments} (Result of Order) {
+  (first of arguments) match [
+    $none {failed because "The program needs a request."},
+    $some {json value of _; then {value of Order in _}}
+  ]
+}.
+
+input {order of this run} (Result of Order) {order in (program arguments)}.
+
+core {request of Order $order} HttpsRequest {
+  (order $headers) fold from ((order $method) request to (order $url)) {(_ $accumulated) with header ((_ $item) $name) ((_ $item) $value)} → plain.
+  (order $form) match [$none {plain}, $some {plain with form _}] → formed.
+  (order $json) match [$none {formed}, $some {formed with json (json from _)}] → written.
+  (order $user) match [$none {written}, $some {written signed in as "the name" with _}] → signed.
+  (order $token) match [$none {signed}, $some {signed with token _}]
+}.
+
+core {limits of Order $order} HttpsLimits {HttpsLimits [$milliseconds (order $milliseconds), $bytes (order $bytes)]}.
+
+# What the test reads: the status with the headers and the characters of the body, or the message of the problem.
+Struct [$status NaturalNumber, $headers (List of HttpsHeader), $body U8String] → SeenResponse.
+
+Struct [$message U8String, $isTemporary Boolean] → SeenProblem.
+
+Sum [$answered SeenResponse, $problem SeenProblem] → Seen.
+
+core {seen (Result of HttpsResponse or HttpsProblem) $given} Seen {
+  given match [
+    $succeeded {
+      Seen [
+        $answered (SeenResponse [$status (_ $status), $headers (_ $headers), $body (characters of (_ $body))])
+      ]
+    },
+    $failed {
+      Seen [
+        $problem (SeenProblem [$message (message of _), $isTemporary (_ is temporary)])
+      ]
+    }
+  ]
+}.
+
+core {line for Seen $seen} TerminalText {TerminalText of ((json from seen) $text)}.
+
+shell {main} Nothing {
+  order of this run; match [$failed {throw (_ $message)}, $succeeded {_}] → order.
+  answer to (request of order) within (limits of order) → given.
+  print (line for (seen given)).
+}.
