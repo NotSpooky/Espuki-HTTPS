@@ -35,12 +35,13 @@ async function listening(server) {
   };
 }
 
-/** A server for HTTPS. `answer(request, body)` gives `{ status, headers, body }`, where the body can be an object for JSON. */
+/** A server for HTTPS. `answer(request, body, bytes)` gives `{ status, headers, body }`, where the body can be an object for JSON. */
 export const startStandIn = (authority, answer, options = {}) => listening(createSecureServer({ ...encryption(authority), ...options }, async (request, response) => {
   const parts = [];
-  for await (const part of request) parts.push(part);
+  // A client can go away before its whole body is here.
+  try { for await (const part of request) parts.push(part); } catch { return; }
   try {
-    const { status = 200, headers = {}, body = '' } = await answer(request, Buffer.concat(parts).toString());
+    const { status = 200, headers = {}, body = '' } = await answer(request, Buffer.concat(parts).toString(), Buffer.concat(parts));
     const isJson = typeof body === 'object' && !Buffer.isBuffer(body);
     response.writeHead(status, { ...(isJson ? { 'content-type': 'application/json' } : {}), ...headers }).end(isJson ? JSON.stringify(body) : body);
   } catch (failure) {

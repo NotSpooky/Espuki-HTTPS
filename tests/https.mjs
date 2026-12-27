@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { makeAuthority, startRawStandIn, startStandIn } from './tools/stand_in.mjs';
@@ -11,7 +14,7 @@ const authority = makeAuthority();
 
 /** Sends a request with the client and gives what it saw: `{ answered }` or `{ problem }`. */
 const ask = (order, environment = { SSL_CERT_FILE: authority.certificate }) => new Promise((resolve, reject) => {
-  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, milliseconds: 5000, bytes: 10_000_000, ...order };
+  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, file: null, milliseconds: 5000, bytes: 10_000_000, ...order };
   const child = spawn(program, [JSON.stringify(whole)], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
   const [out, err] = [[], []];
   child.stdout.on('data', (data) => out.push(data));
@@ -54,6 +57,33 @@ test('should send requests that a server reads as they were meant', async () => 
   } finally {
     await server.stop();
   }
+});
+
+test('should send a file while it reads it, and say when the file or the server stops too soon', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'https-'));
+  const path = join(folder, 'large');
+  const content = randomBytes(5_000_001);
+  writeFileSync(path, content);
+  const seen = [];
+  const server = await startStandIn(authority, async (request, body, bytes) => { seen.push([request.headers['content-length'], request.headers['content-type'], bytes]); return { body: 'fine' }; });
+  try {
+    for (const size of [5_000_001, 70_000, 65_536, 1, 0]) {
+      seen.length = 0;
+      const { answered } = await ask({ method: 'PUT', url: server.address, file: { path, size } });
+      assert.equal(answered.body, 'fine');
+      assert.deepEqual(seen[0].slice(0, 2), [String(size), 'application/pdf']);
+      assert(seen[0][2].equals(content.subarray(0, size)), `${size}`);
+    }
+    const { problem } = await ask({ method: 'PUT', url: server.address, file: { path, size: 5_000_011 } });
+    assert.match(problem.message, /has no answer: the file of the request ended 10 bytes too soon$/);
+    assert.match((await ask({ method: 'PUT', url: server.address, file: { path: join(folder, 'none'), size: 1 } })).problem.message, /No such file/);
+  } finally {
+    await server.stop();
+  }
+  // A server that refuses the request answers before it has the whole body, and closes.
+  const refused = await askRaw((socket) => { socket.write('HTTP/1.1 403 Forbidden\r\ncontent-length: 2\r\n\r\nno'); setTimeout(() => socket.end(), 300); }, { method: 'PUT', file: { path, size: 5_000_001 } });
+  assert.deepEqual([refused.answered?.status, refused.answered?.body], [403, 'no'], JSON.stringify(refused));
+  rmSync(folder, { recursive: true });
 });
 
 test('should read every form of an answer, however it arrives', async () => {

@@ -15,6 +15,7 @@ Struct [
   $json U8String?,
   $user U8String?,
   $token U8String?,
+  $file (Struct [$path U8String, $size NaturalNumber])?,
   $milliseconds NaturalNumber,
   $bytes NaturalNumber
 ] → Order.
@@ -32,7 +33,13 @@ core {request of Order $order} HttpsRequest {
   (order $headers) fold from ((order $method) request to (order $url)) {(_ $accumulated) with header ((_ $item) $name) ((_ $item) $value)} → plain.
   (order $form) match [$none {plain}, $some {plain with form _}] → formed.
   (order $json) match [$none {formed}, $some {formed with json (json from _)}] → written.
-  (order $user) match [$none {written}, $some {written signed in as "the name" with _}] → signed.
+  (order $file) match [
+    $none {written},
+    $some {
+      written with the first (_ $size) bytes of (FilePath of (_ $path)) as its body of type "application/pdf"
+    }
+  ] → filled.
+  (order $user) match [$none {filled}, $some {filled signed in as "the name" with _}] → signed.
   (order $token) match [$none {signed}, $some {signed with token _}]
 }.
 

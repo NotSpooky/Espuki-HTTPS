@@ -39,11 +39,16 @@ Struct [$name U8String, $value U8String] → HttpsHeader.
 # Where a request goes: the computer, its port, and what comes after them in the address, such as `/things?page=2`.
 Struct [$host U8String, $port (port number), $target U8String] → HttpsAddress.
 
+# A file whose first bytes go out as a body.
+Struct [$path FilePath, $size NaturalNumber] → HttpsFile.
+
+Sum [$none Nothing, $bytes (byte list), $file HttpsFile] → HttpsBody.
+
 Struct [
   $method U8String,
   $address HttpsAddress,
   $headers (List of HttpsHeader),
-  $body ((byte list)?)
+  $body HttpsBody
 ] → HttpsRequest.
 
 core {capital letters} (List of Char) {(List of Char) of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}.
@@ -120,7 +125,12 @@ core {address of U8String $written} HttpsAddress {
 
 core {U8String $method request to U8String $url} HttpsRequest {
   assert (((List of Char) of method) all {(capital letters) contains _}) because "The method of a request has only capital letters.".
-  HttpsRequest [$method method, $address (address of url), $headers [], $body nothing]
+  HttpsRequest [
+    $method method,
+    $address (address of url),
+    $headers [],
+    $body (HttpsBody [$none nothing])
+  ]
 }.
 
 core {get U8String $url} HttpsRequest {"GET" request to url}.
@@ -146,7 +156,17 @@ core {HttpsRequest $request with header U8String $name U8String $value} HttpsReq
   ]
 }.
 
-core {HttpsRequest $request with body (byte list) $body of type U8String $type} HttpsRequest {(request with header "content-type" type) with [$body body]}.
+core {HttpsRequest $request with body (byte list) $body of type U8String $type} HttpsRequest {
+  (request with header "content-type" type) with [$body (HttpsBody [$bytes body])]
+}.
+
+# The first bytes of a file as the body. They go out while the program reads them, so a large file needs little memory. The size is a part of
+# the head, so a file that has fewer bytes by then gives a problem.
+core {
+  HttpsRequest $request with the first NaturalNumber $size bytes of FilePath $path as its body of type U8String $type
+} HttpsRequest {
+  (request with header "content-type" type) with [$body (HttpsBody [$file (HttpsFile [$path path, $size size])])]
+}.
 
 core {HttpsRequest $request with json JsonText $json} HttpsRequest {request with body (utf8 bytes of (json $text)) of type "application/json"}.
 
@@ -187,11 +207,12 @@ core {host of HttpsAddress $address} U8String {
   ]
 }.
 
-# The bytes of a request.
+# The bytes of a request before the ones of a file.
 core {written HttpsRequest $request} (byte list) {
-  (request $body) match [
+  (request $body) match [$none {nothing}, $bytes {length of _}, $file {_ $size}] → (NaturalNumber?) length.
+  length match [
     $none {(List of U8String) of []},
-    $some {["content-length: " joined with (U8String of (length of _))]}
+    $some {["content-length: " joined with (U8String of _)]}
   ] → size.
   [
     [
@@ -203,7 +224,7 @@ core {written HttpsRequest $request} (byte list) {
     ["accept-encoding: identity", "connection: close", "", ""]
   ] → lines.
   utf8 bytes of ((flattened lines) separated by "\r\n") → head.
-  (request $body) match [$none {head}, $some {head followed by _}]
+  (request $body) match [[$none, $file] {head}, $bytes {head followed by _}]
 }.
 
 # --- Answers ---
@@ -569,14 +590,15 @@ core {progress of HttpsReading $reading} HttpsProgress {
           _ → size.
           the smaller of size and available → taken.
           (size minus taken)! → left.
-          reading with [
-            $body ((reading $body) followed by (waiting from start until (start plus taken)!)),
-            $waiting [],
-            $position 0
-          ] → next.
           (((length of (reading $body)) plus size)! greater than (reading $limit)) match [
             $true {too large for reading},
             $false {
+              # Nothing uses the body from before after this line, so it grows without a copy.
+              reading with [
+                $body ((reading $body) followed by (waiting from start until (start plus taken)!)),
+                $waiting [],
+                $position 0
+              ] → next.
               (left equals 0) match [
                 $true {next whole with head},
                 $false {HttpsProgress [$more (next at 0 expecting (BodyPart [$sized left]) of head)]}
@@ -680,17 +702,101 @@ shell {read HttpsReading $reading from SystemStream $connection} (Result of Http
   ]
 }.
 
+# Why a body did not go out: the connection failed, or the file.
+Sum [$connection SystemError, $file SystemError, $short NaturalNumber] → SendingProblem.
+
+core {sent} (Result of Nothing or SendingProblem) {[$succeeded nothing]}.
+
+core {not sent because of the connection SystemError $problem} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$connection problem])}.
+
+core {not sent because of the file SystemError $problem} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$file problem])}.
+
+core {not sent because NaturalNumber $count bytes are missing} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$short count])}.
+
+core {(byte list) $piece within NaturalNumber $left bytes} (byte list) {first left of piece}.
+
+core {NaturalNumber $left without (byte list) $piece} NaturalNumber {(left minus (length of (piece within left bytes)))!}.
+
+core {nothing is left of NaturalNumber $left} Boolean {left equals 0}.
+
+# Sends the next bytes of a file until there are enough of them.
+shell {
+  send NaturalNumber $left bytes of SystemStream $file through SystemStream $connection
+} (Result of Nothing or SendingProblem) {
+  (nothing is left of left) match [
+    $true {sent},
+    $false {
+      next bytes of file; match [
+        $failed {not sent because of the file _},
+        $succeeded {
+          _ match [
+            $none {not sent because left bytes are missing},
+            $some {
+              _ → piece.
+              write (piece within left bytes) to connection; match [
+                $failed {not sent because of the connection _},
+                $succeeded {send (left without piece) bytes of file through connection}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}.
+
+shell {send HttpsFile $sent through SystemStream $connection} (Result of Nothing or SendingProblem) {
+  open file (sent $path) to read; match [
+    $failed {not sent because of the file _},
+    $succeeded {
+      _ → file.
+      try {send (sent $size) bytes of file through connection} finally {make sure to close file}
+    }
+  ]
+}.
+
+shell {send HttpsRequest $request through SystemStream $connection} (Result of Nothing or SendingProblem) {
+  write (written request) to connection; match [
+    $failed {not sent because of the connection _},
+    $succeeded {
+      (request $body) match [[$none, $bytes] {sent}, $file {send _ through connection}]
+    }
+  ]
+}.
+
+core {missing NaturalNumber $count bytes} HttpsCause {
+  HttpsCause [
+    $form (["the file of the request ended ", U8String of count, " bytes too soon"] separated by "")
+  ]
+}.
+
+# Sends a request and reads its answer through a connection that is encrypted already.
+shell {
+  ask HttpsRequest $request within HttpsLimits $limits through SystemStream $connection
+} (Result of HttpsResponse or HttpsCause) {
+  reading of the answer to request within limits → reading.
+  send request through connection; match [
+    $succeeded {read reading from connection},
+    $failed {
+      _ match [
+        $connection {
+          _ → problem.
+          # A server that refuses a request can answer and end the connection before the whole body arrived.
+          read reading from connection; match [$succeeded {succeeded with _}, $failed {no answer because problem}]
+        },
+        $file {no answer because _},
+        $short {no answer because (missing _ bytes)}
+      ]
+    }
+  ]
+}.
+
 shell {
   exchange HttpsRequest $request within HttpsLimits $limits through SystemStream $connection
 } (Result of HttpsResponse or HttpsCause) {
   encrypt connection for host ((request $address) $host); match [
     $failed {no answer because _},
-    $succeeded {
-      write (written request) to connection; match [
-        $failed {no answer because _},
-        $succeeded {read (reading of the answer to request within limits) from connection}
-      ]
-    }
+    $succeeded {ask request within limits through connection}
   ]
 }.
 
