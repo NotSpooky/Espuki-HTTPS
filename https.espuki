@@ -879,7 +879,12 @@ shell {
         $connection {
           _ → problem.
           # A server that refuses a request can answer and end the connection before the whole body arrived.
-          read reading from connection; match [$succeeded {succeeded with _}, $failed {no answer because problem}]
+          read reading from connection; match [
+            $succeeded {succeeded with _},
+            $failed {
+              (no answer because problem) because "the first problem is the cause of this one"
+            }
+          ]
         },
         $file {no answer because _},
         $short {no answer because (missing _ bytes)}
