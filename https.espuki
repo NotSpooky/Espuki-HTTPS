@@ -1,6 +1,6 @@
 # A client for HTTPS: it sends a request to another system and gives its answer, in HTTP/1.1 over TLS 1.3.
 #
-#   answer to ((get "https://api.example.com/things?page=2") with header "accept" "application/json") within (usual limits); match [
+#   answer to ((get "https://api.example.com/things?page=2") with header "accept" "application/json") within (usual limits) from a public site; match [
 #     $failed {throw (message of _)},
 #     $succeeded {things in _; match [...]}
 #   ]
@@ -8,7 +8,7 @@
 # - An answer with a status such as 404 is an answer. A problem is that there was no answer that this could read.
 # - Each request has its own connection, which ends with it. The client follows no redirection and keeps no cookies.
 # - The other side proves with a certificate that it is the host. `encrypt _ for host _` of the module "streams" says which keys and
-#   ciphers count. The variable SSL_CERT_FILE of the environment can name other certificates to trust, such as the ones of a test.
+#   ciphers count. With `from a public site`, the weaker keys that most sites have count too. The variable SSL_CERT_FILE of the environment can name other certificates to trust, such as the ones of a test.
 # - A problem names the host and never the rest of the address, the headers or the body, which can have secrets.
 #
 # This file uses only the standard library.
@@ -937,6 +937,12 @@ core {host for HttpsRequest $request} U8String {(request $address) $host}.
 # Sends a request and gives its answer.
 shell {answer to HttpsRequest $request within HttpsLimits $limits} (Result of HttpsResponse or HttpsProblem) {
   answer to request within limits encrypting with {encrypt _ for host (host for request)}
+}.
+
+# Sends a request to a public site and gives its answer. Most public sites do not have ML-KEM-1024 yet, so this also takes the keys of
+# X25519MLKEM768, which are weaker, and then the answer has a `$warning`. A site with better keys still gets them.
+shell {answer to HttpsRequest $request within HttpsLimits $limits from a public site} (Result of HttpsResponse or HttpsProblem) {
+  answer to request within limits encrypting with {encrypt _ for host (host for request) even with x25519mlkem768}
 }.
 
 # Sends a request through a connection that the caller encrypts in another way than `encrypt _ for host _`. Only a host that cannot do better needs

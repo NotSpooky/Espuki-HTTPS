@@ -14,7 +14,7 @@ const authority = makeAuthority();
 
 /** Sends a request with the client and gives what it saw: `{ answered }` or `{ problem }`. */
 const ask = (order, environment = { SSL_CERT_FILE: authority.certificate }) => new Promise((resolve, reject) => {
-  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, file: null, parts: null, milliseconds: 5000, bytes: 10_000_000, certificates: null, ...order };
+  const whole = { method: 'GET', headers: [], form: null, json: null, user: null, token: null, file: null, parts: null, milliseconds: 5000, bytes: 10_000_000, certificates: null, isPublic: false, ...order };
   const child = spawn(program, [JSON.stringify(whole)], { env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
   const [out, err] = [[], []];
   child.stdout.on('data', (data) => out.push(data));
@@ -207,9 +207,20 @@ test('should only talk with a server that proves who it is, with the encryption 
 test('should say when the keys of a connection are weaker than the best ones', async () => {
   for (const [ecdhCurve, warning] of [['MLKEM1024', null], ['X25519MLKEM768', /^The keys come from X25519MLKEM768 and not from ML-KEM-1024\./]]) {
     const server = await startStandIn(authority, () => ({ body: 'reached' }), { ecdhCurve });
-    const { answered } = await ask({ url: server.address });
+    const { answered } = await ask({ url: server.address, isPublic: true });
     await server.stop();
     if (warning) assert.match(answered.warning, warning); else assert.equal(answered.warning, null);
+  }
+});
+
+test('should refuse a server that only has weaker keys, and name the words of the language that allow them, when the code does not say that it is a public site', async () => {
+  const server = await startStandIn(authority, () => ({ body: 'reached' }), { ecdhCurve: 'X25519MLKEM768' });
+  try {
+    const { problem } = await ask({ url: server.address });
+    assert.match(problem.message, /ML-KEM-1024/);
+    assert.match(problem.message, /even with x25519mlkem768/);
+  } finally {
+    await server.stop();
   }
 });
 

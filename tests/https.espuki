@@ -46,7 +46,9 @@ Struct [
   $milliseconds NaturalNumber,
   $bytes NaturalNumber,
   # A way of its own to encrypt: the server has to be `localhost`, with a certificate that one of this file signed.
-  $certificates U8String?
+  $certificates U8String?,
+  # Whether the request says that the server is a public site, which can have weaker keys.
+  $isPublic Boolean
 ] → Order.
 
 core {order in (List of U8String) $arguments} (Result of Order) {
@@ -117,7 +119,12 @@ core {file of certificates U8String $path} FilePath {FilePath of path}.
 shell {main} Nothing {
   order of this run; match [$failed {throw (_ $message)}, $succeeded {_}] → order.
   (order $certificates) match [
-    $none {answer to (request of order) within (limits of order)},
+    $none {
+      (order $isPublic) match [
+        $true {answer to (request of order) within (limits of order) from a public site},
+        $false {answer to (request of order) within (limits of order)}
+      ]
+    },
     $some {
       file of certificates _ → certificates.
       answer to (request of order) within (limits of order) encrypting with {encrypt _ for host "localhost" trusting certificates}

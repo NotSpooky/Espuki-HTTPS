@@ -16,7 +16,7 @@ core {things in HttpsResponse $response} (Result of TerminalText) {
 }.
 
 shell {main} Nothing {
-  answer to ((get "https://api.example.com/things?page=2") with token "the token") within (usual limits); match [
+  answer to ((get "https://api.example.com/things?page=2") with token "the token") within (usual limits) from a public site; match [
     $failed {throw (message of _)},
     $succeeded {things in _; match [$failed {throw (_ $message)}, $succeeded {print _}]}
   ]
@@ -45,7 +45,8 @@ goes inside an address. When the address comes from outside, check it first with
 
 ## Answers
 
-`answer to request within limits` gives a `Result of HttpsResponse or HttpsProblem`. An answer with a status such as 404 is an answer. A problem
+`answer to request within limits` gives a `Result of HttpsResponse or HttpsProblem`, and so does `answer to request within limits from a public site`,
+which most sites of others need today (see "Security"). An answer with a status such as 404 is an answer. A problem
 means that there was none.
 
 | Function | What it gives |
@@ -61,8 +62,11 @@ means that there was none.
 
 ## Security
 
-- The connection is TLS 1.3 with TLS_AES_256_GCM_SHA384 and keys from ML-KEM-1024, or from X25519MLKEM768 with a server that does not have
-  it. A server without them gives a problem, and the client never tries a weaker encryption by itself.
+- The connection is TLS 1.3 with TLS_AES_256_GCM_SHA384 and keys from ML-KEM-1024. A server without them gives a problem, and the client never
+  tries a weaker encryption by itself.
+- `answer to request within limits from a public site` also takes the keys of X25519MLKEM768, which are weaker, from a site that has nothing better.
+  `response $warning` then says so. Do not use it for a server of your own. The problem of `answer to request within limits` with such a site names
+  `encrypt _ for host _ even with x25519mlkem768`, which are the words of the language for the same.
 - `answer to request within limits encrypting with {encrypt _ for host "login.example.com" even with secp384r1}` is for a server that cannot do better.
   Such a connection has no protection against somebody who keeps a copy of it until a large quantum computer reads it. Write the name of the host in the
   code, and only for the requests to it. These words of the language stop to compile on 2027-01-27, so they are in the program that needs them and
@@ -71,7 +75,7 @@ means that there was none.
   environment can name other authorities, as the tests do.
 - The client reads at most as many bytes as the limits say, and refuses answers whose form is not clear, such as one with two lengths.
 
-On 2026-12-27, these hosts accepted this encryption: `accounts.google.com`, `oauth2.googleapis.com`, `graph.facebook.com`, `api.mistral.ai`,
+On 2026-12-27, these hosts accepted the encryption of `from a public site`: `accounts.google.com`, `oauth2.googleapis.com`, `graph.facebook.com`, `api.mistral.ai`,
 `openrouter.ai`, `api-m.paypal.com` and `s3.eu-west-1.amazonaws.com`. `login.microsoftonline.com` and `graph.microsoft.com` did not.
 
 ## What it does not have
