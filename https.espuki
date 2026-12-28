@@ -826,10 +826,7 @@ shell {
 shell {send HttpsFile $sent through SystemStream $connection} (Result of Nothing or SendingProblem) {
   open file (sent $path) to read; match [
     $failed {not sent because of the file _},
-    $succeeded {
-      _ → file.
-      try {send (sent $size) bytes of file through connection} finally {make sure to close file}
-    }
+    $succeeded {send (sent $size) bytes of _ through connection}
   ]
 }.
 
@@ -919,10 +916,7 @@ shell {
     $succeeded {
       connect to one of _ at (address $port) after (no address of (address $host)); match [
         $failed {no answer because _},
-        $succeeded {
-          _ → connection.
-          try {exchange request within limits through connection encrypting with protection} finally {make sure to close connection}
-        }
+        $succeeded {exchange request within limits through _ encrypting with protection}
       ]
     }
   ]
