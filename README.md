@@ -7,7 +7,7 @@ This is an HTTPS client for Espuki, written with only the standard library. Use 
 Add the library to your project:
 
 ```sh
-espuki library add <folder> https <address of this repository> <commit>
+espuki library add <folder> https https://github.com/NotSpooky/Espuki-HTTPS.git <commit>
 ```
 
 Then you can make a request like this:
