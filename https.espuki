@@ -53,22 +53,22 @@ Struct [
   $body (List of HttpsPiece)?
 ] → HttpsRequest.
 
-core {capital letters} (List of Char) {(List of Char) of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}.
+The {capital letters} (List of Char) {(List of Char) of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}.
 
-core {letters and digits} (List of Char) {
+The {letters and digits} (List of Char) {
   (capital letters) followed by ((List of Char) of "abcdefghijklmnopqrstuvwxyz0123456789")
 }.
 
-core {signs of a host} (List of Char) {(letters and digits) followed by ((List of Char) of "-.")}.
+The {signs of a host} (List of Char) {(letters and digits) followed by ((List of Char) of "-.")}.
 
 # Whether a character can be in an address as it is: the ones of ASCII from `!` to `~`.
-core {Char $character can be in an address} Boolean {
+The {Char $character can be in an address} Boolean {
   NaturalNumber of character → code.
   (code at least 33) and (code at most 126)
 }.
 
 # The port of an address, from the parts of `host:port`.
-core {port in (List of U8String) $parts} (port number)? {
+The {port in (List of U8String) $parts} (port number)? {
   ((length of parts) equals 1) match [
     $true {((port number)?) [$some 443]},
     $false {
@@ -88,13 +88,13 @@ core {port in (List of U8String) $parts} (port number)? {
 }.
 
 # What comes after the host of an address, without the part after `#`, which is only for a browser.
-core {target in U8String $rest} U8String {
+The {target in U8String $rest} U8String {
   (rest split by "#") at 0 → target.
   (target starts with "/") match [$true {target}, $false {"/" joined with target}]
 }.
 
 # The address in a text such as `https://api.example.com:8443/things?page=2`, or nothing for any other form.
-core {https address U8String $written} HttpsAddress? {
+The {https address U8String $written} HttpsAddress? {
   ((written starts with "https://") and (((List of Char) of written) all {_ can be in an address})) match [
     $false {nothing},
     $true {
@@ -119,33 +119,33 @@ core {https address U8String $written} HttpsAddress? {
   ]
 }.
 
-core {address of U8String $written} HttpsAddress {
+The {address of U8String $written} HttpsAddress {
   https address written → found.
   assert (not (found equals nothing)) because "The address of a request has the form https://host:port/path?query, with only characters of ASCII.".
   found!
 }.
 
-core {U8String $method request to U8String $url} HttpsRequest {
+The {U8String $method request to U8String $url} HttpsRequest {
   assert (((List of Char) of method) all {(capital letters) contains _}) because "The method of a request has only capital letters.".
   HttpsRequest [$method method, $address (address of url), $headers [], $body nothing]
 }.
 
-core {get U8String $url} HttpsRequest {"GET" request to url}.
+The {get U8String $url} HttpsRequest {"GET" request to url}.
 
-core {signs of a header name} (List of Char) {(letters and digits) followed by ((List of Char) of "!#$%&'*+-.^_`|~")}.
+The {signs of a header name} (List of Char) {(letters and digits) followed by ((List of Char) of "!#$%&'*+-.^_`|~")}.
 
-core {U8String $name is a header name} Boolean {
+The {U8String $name is a header name} Boolean {
   (List of Char) of name → characters.
   ((length of characters) greater than 0) and (characters all {(signs of a header name) contains _})
 }.
 
 # Whether a character can be in the value of a header. A line break would start another header.
-core {Char $character can be in a header} Boolean {
+The {Char $character can be in a header} Boolean {
   NaturalNumber of character → code.
   (code at least 32) and (code at most 126)
 }.
 
-core {HttpsRequest $request with header U8String $name U8String $value} HttpsRequest {
+The {HttpsRequest $request with header U8String $name U8String $value} HttpsRequest {
   assert (name is a header name) because "The name of a header has only letters, digits and some signs.".
   assert (((List of Char) of value) all {_ can be in a header}) because "The value of a header has only characters of ASCII, without line breaks.".
   request with [
@@ -153,28 +153,28 @@ core {HttpsRequest $request with header U8String $name U8String $value} HttpsReq
   ]
 }.
 
-core {
+The {
   HttpsRequest $request with the pieces (List of HttpsPiece) $pieces as its body of type U8String $type
 } HttpsRequest {(request with header "content-type" type) with [$body pieces]}.
 
-core {HttpsRequest $request with body (byte list) $body of type U8String $type} HttpsRequest {request with the pieces [HttpsPiece [$bytes body]] as its body of type type}.
+The {HttpsRequest $request with body (byte list) $body of type U8String $type} HttpsRequest {request with the pieces [HttpsPiece [$bytes body]] as its body of type type}.
 
 # The first bytes of a file as the body. They go out while the program reads them, so a large file needs little memory. The size is a part of
 # the head, so a file that has fewer bytes by then gives a problem.
-core {
+The {
   HttpsRequest $request with the first NaturalNumber $size bytes of FilePath $path as its body of type U8String $type
 } HttpsRequest {
   request with the pieces [HttpsPiece [$file (HttpsFile [$path path, $size size])]] as its body of type type
 }.
 
-core {HttpsRequest $request with json JsonText $json} HttpsRequest {request with body (utf8 bytes of (json $text)) of type "application/json"}.
+The {HttpsRequest $request with json JsonText $json} HttpsRequest {request with body (utf8 bytes of (json $text)) of type "application/json"}.
 
 # A name with its value, for a form or for what comes after the `?` of an address.
 Struct [$name U8String, $value U8String] → FormField.
 
-core {bytes that stay as they are} (byte list) {utf8 bytes of ((U8String of (letters and digits)) joined with "-._~")}.
+The {bytes that stay as they are} (byte list) {utf8 bytes of ((U8String of (letters and digits)) joined with "-._~")}.
 
-core {written byte (byte) $value} U8String {
+The {written byte (byte) $value} U8String {
   ((bytes that stay as they are) contains value) match [
     $true {(text from [value])!},
     $false {"%" joined with (hexadecimal text of [value])}
@@ -182,13 +182,13 @@ core {written byte (byte) $value} U8String {
 }.
 
 # A text with `%` and a number for each byte that has a meaning in an address or in a form.
-core {U8String $text for an address} U8String {((utf8 bytes of text) map {written byte _}) separated by ""}.
+The {U8String $text for an address} U8String {((utf8 bytes of text) map {written byte _}) separated by ""}.
 
-core {form of (List of FormField) $fields} U8String {
+The {form of (List of FormField) $fields} U8String {
   (fields map {[(_ $name) for an address, "=", (_ $value) for an address] separated by ""}) separated by "&"
 }.
 
-core {HttpsRequest $request with form (List of FormField) $fields} HttpsRequest {
+The {HttpsRequest $request with form (List of FormField) $fields} HttpsRequest {
   request with body (utf8 bytes of (form of fields)) of type "application/x-www-form-urlencoded"
 }.
 
@@ -198,11 +198,11 @@ Struct [$file HttpsFile, $name U8String, $type U8String] → FormFile.
 Struct [$name U8String, $value (Sum [$text U8String, $file FormFile])] → FormPart.
 
 # A name inside of quotes in the head of a part, as browsers write it.
-core {U8String $name for the head of a part} U8String {
+The {U8String $name for the head of a part} U8String {
   [["\"", "%22"], ["\r", "%0D"], ["\n", "%0A"]] fold from name {((_ $accumulated) split by ((_ $item) at 0)) separated by ((_ $item) at 1)}
 }.
 
-core {pieces of FormPart $part after U8String $boundary} (List of HttpsPiece) {
+The {pieces of FormPart $part after U8String $boundary} (List of HttpsPiece) {
   [
     "--",
     boundary,
@@ -237,7 +237,7 @@ core {pieces of FormPart $part after U8String $boundary} (List of HttpsPiece) {
 }.
 
 # A form that can have files (`multipart/form-data`). The boundary is a text that is in none of the parts, such as 32 random digits.
-core {
+The {
   HttpsRequest $request with the parts (List of FormPart) $parts between U8String $boundary
 } HttpsRequest {
   (List of Char) of boundary → characters.
@@ -249,25 +249,25 @@ core {
 }.
 
 # The header for a name with a secret ("Basic" of HTTP).
-core {HttpsRequest $request signed in as U8String $name with U8String $secret} HttpsRequest {
+The {HttpsRequest $request signed in as U8String $name with U8String $secret} HttpsRequest {
   request with header "authorization" ("Basic " joined with (base64 text of (utf8 bytes of ([name, secret] separated by ":"))))
 }.
 
-core {HttpsRequest $request with token U8String $token} HttpsRequest {request with header "authorization" ("Bearer " joined with token)}.
+The {HttpsRequest $request with token U8String $token} HttpsRequest {request with header "authorization" ("Bearer " joined with token)}.
 
-core {host of HttpsAddress $address} U8String {
+The {host of HttpsAddress $address} U8String {
   ((address $port) equals 443) match [
     $true {address $host},
     $false {[address $host, U8String of (Integer of (address $port))] separated by ":"}
   ]
 }.
 
-core {size of HttpsPiece $piece} NaturalNumber {piece match [$bytes {length of _}, $file {_ $size}]}.
+The {size of HttpsPiece $piece} NaturalNumber {piece match [$bytes {length of _}, $file {_ $size}]}.
 
 # The bytes of a request until its first file, and the pieces after them.
 Struct [$start (byte list), $rest (List of HttpsPiece)] → WrittenRequest.
 
-core {written HttpsRequest $request} WrittenRequest {
+The {written HttpsRequest $request} WrittenRequest {
   (request $body) match [
     $none {(List of U8String) of []},
     $some {
@@ -305,23 +305,23 @@ Struct [
   $warning U8String?
 ] → HttpsResponse.
 
-core {header U8String $name of HttpsResponse $response} U8String? {
+The {header U8String $name of HttpsResponse $response} U8String? {
   (first of (response $headers) where {(_ $name) equals name}) match [$none {nothing}, $some {_ $value}]
 }.
 
-core {text of HttpsResponse $response} (Result of U8String) {
+The {text of HttpsResponse $response} (Result of U8String) {
   (text from (response $body)) match [
     $none {failed because "The answer is not a text in UTF-8."},
     $some {[$succeeded _]}
   ]
 }.
 
-core {json of HttpsResponse $response} (Result of Json) {text of response; match [$failed {[$failed _]}, $succeeded {json value of _}]}.
+The {json of HttpsResponse $response} (Result of Json) {text of response; match [$failed {[$failed _]}, $succeeded {json value of _}]}.
 
 # How long a whole request can take, and how many bytes the body of its answer can have.
 Struct [$milliseconds NaturalNumber, $bytes NaturalNumber] → HttpsLimits.
 
-core {usual limits} HttpsLimits {HttpsLimits [$milliseconds 30000, $bytes 10000000]}.
+The {usual limits} HttpsLimits {HttpsLimits [$milliseconds 30000, $bytes 10000000]}.
 
 # Why there is no answer.
 Sum [
@@ -337,7 +337,7 @@ Sum [
 
 Struct [$host U8String, $cause HttpsCause] → HttpsProblem.
 
-core {message of HttpsProblem $problem} U8String {
+The {message of HttpsProblem $problem} U8String {
   (problem $cause) match [
     $connection {message of _},
     $late {
@@ -351,7 +351,7 @@ core {message of HttpsProblem $problem} U8String {
 
 # Whether the same request can work later. The other side can have done what the request asked for, so do not repeat one that must
 # happen only once.
-core {HttpsProblem $problem is temporary} Boolean {(problem $cause) match [[$connection, $late] {true}, [$form, $large] {false}]}.
+The {HttpsProblem $problem is temporary} Boolean {(problem $cause) match [[$connection, $late] {true}, [$form, $large] {false}]}.
 
 # --- Reading an answer ---
 
@@ -383,7 +383,7 @@ Struct [
 
 Sum [$more HttpsReading, $whole HttpsResponse, $refused HttpsCause] → HttpsProgress.
 
-core {reading of the answer to HttpsRequest $request within HttpsLimits $limits} HttpsReading {
+The {reading of the answer to HttpsRequest $request within HttpsLimits $limits} HttpsReading {
   HttpsReading [
     $isHead ((request $method) equals "HEAD"),
     $limit (limits $bytes),
@@ -394,17 +394,17 @@ core {reading of the answer to HttpsRequest $request within HttpsLimits $limits}
   ]
 }.
 
-core {wrong form U8String $problem} HttpsProgress {HttpsProgress [$refused (HttpsCause [$form problem])]}.
+The {wrong form U8String $problem} HttpsProgress {HttpsProgress [$refused (HttpsCause [$form problem])]}.
 
-core {too large for HttpsReading $reading} HttpsProgress {HttpsProgress [$refused (HttpsCause [$large (reading $limit)])]}.
+The {too large for HttpsReading $reading} HttpsProgress {HttpsProgress [$refused (HttpsCause [$large (reading $limit)])]}.
 
 # The most bytes of the lines before the body, and of one line inside of it.
-core {longest head} NaturalNumber {65536}.
+The {longest head} NaturalNumber {65536}.
 
-core {longest line} NaturalNumber {4096}.
+The {longest line} NaturalNumber {4096}.
 
 # Where the next line break is, from a position on.
-core {line end in (byte list) $bytes from NaturalNumber $position} NaturalNumber? {
+The {line end in (byte list) $bytes from NaturalNumber $position} NaturalNumber? {
   (position less than (length of bytes)) match [
     $false {nothing},
     $true {
@@ -413,18 +413,18 @@ core {line end in (byte list) $bytes from NaturalNumber $position} NaturalNumber
   ]
 }.
 
-core {(byte list) $bytes from NaturalNumber $start until NaturalNumber $end} (byte list) {first (end minus start)! of (bytes without first start)}.
+The {(byte list) $bytes from NaturalNumber $start until NaturalNumber $end} (byte list) {first (end minus start)! of (bytes without first start)}.
 
 # Bytes as characters, one for each byte, which no byte can break.
-core {characters of (byte list) $bytes} U8String {U8String of (bytes map {(Char of (NaturalNumber of _))!})}.
+The {characters of (byte list) $bytes} U8String {U8String of (bytes map {(Char of (NaturalNumber of _))!})}.
 
-core {U8String $line without its end} U8String {
+The {U8String $line without its end} U8String {
   (line ends with "\r") match [$true {U8String of (((List of Char) of line) without last 1)}, $false {line}]
 }.
 
-core {Char $character is a blank of a header} Boolean {(character equals " ") or (character equals "\t")}.
+The {Char $character is a blank of a header} Boolean {(character equals " ") or (character equals "\t")}.
 
-core {header in U8String $line} HttpsHeader? {
+The {header in U8String $line} HttpsHeader? {
   line split by ":" → parts.
   (((length of parts) at least 2) and ((parts at 0) is a header name)) match [
     $false {nothing},
@@ -439,14 +439,14 @@ core {header in U8String $line} HttpsHeader? {
 }.
 
 # The number in a text with digits, which has at most 15 of them.
-core {size in U8String $text} NaturalNumber? {
+The {size in U8String $text} NaturalNumber? {
   (List of Char) of text → characters.
   length of characters → count.
   (((count at least 1) and (count at most 15)) and (characters all {((List of Char) of "0123456789") contains _})) match [$true {(NaturalNumber of (Integer from text)!)!}, $false {nothing}]
 }.
 
 # The status in the first line of an answer, such as `HTTP/1.1 200 OK`.
-core {status in U8String $line} NaturalNumber? {
+The {status in U8String $line} NaturalNumber? {
   line split by " " → parts.
   (((length of parts) at least 2) and ((parts at 0) starts with "HTTP/1.")) match [
     $true {
@@ -456,10 +456,10 @@ core {status in U8String $line} NaturalNumber? {
   ]
 }.
 
-core {values of U8String $name in (List of HttpsHeader) $headers} (List of U8String) {(headers keep {(_ $name) equals name}) map {_ $value}}.
+The {values of U8String $name in (List of HttpsHeader) $headers} (List of U8String) {(headers keep {(_ $name) equals name}) map {_ $value}}.
 
 # How the body of an answer goes on when its headers have a length, or nothing about it.
-core {body part with the lengths (List of U8String) $sizes} (Result of BodyPart or U8String) {
+The {body part with the lengths (List of U8String) $sizes} (Result of BodyPart or U8String) {
   (first of sizes) match [
     $none {succeeded with (BodyPart [$untilEnd nothing])},
     $some {
@@ -478,7 +478,7 @@ core {body part with the lengths (List of U8String) $sizes} (Result of BodyPart 
 }.
 
 # How the body of an answer goes on, by its status and its headers.
-core {
+The {
   body part after NaturalNumber $status with (List of HttpsHeader) $headers for a head Boolean $isHead
 } (Result of BodyPart or U8String) {
   values of "transfer-encoding" in headers → encodings.
@@ -499,7 +499,7 @@ core {
   ]
 }.
 
-core {head in (List of U8String) $lines for a head Boolean $isHead} (Result of ResponseHead or U8String) {
+The {head in (List of U8String) $lines for a head Boolean $isHead} (Result of ResponseHead or U8String) {
   (lines without first 1) map {header in _} → found.
   (status in (lines at 0)) match [
     $none {failed with "its answer does not start as one of HTTP/1.1"},
@@ -520,7 +520,7 @@ core {head in (List of U8String) $lines for a head Boolean $isHead} (Result of R
 }.
 
 # Where the head ends: after the first empty line, from the start of a line on.
-core {head end in (byte list) $bytes from NaturalNumber $start} NaturalNumber? {
+The {head end in (byte list) $bytes from NaturalNumber $start} NaturalNumber? {
   (line end in bytes from start) match [
     $none {nothing},
     $some {
@@ -531,7 +531,7 @@ core {head end in (byte list) $bytes from NaturalNumber $start} NaturalNumber? {
   ]
 }.
 
-core {HttpsReading $reading whole with ResponseHead $head} HttpsProgress {
+The {HttpsReading $reading whole with ResponseHead $head} HttpsProgress {
   HttpsProgress [
     $whole (HttpsResponse [
       $status (head $status),
@@ -542,18 +542,18 @@ core {HttpsReading $reading whole with ResponseHead $head} HttpsProgress {
   ]
 }.
 
-core {
+The {
   HttpsReading $reading at NaturalNumber $position expecting BodyPart $part of ResponseHead $head
 } HttpsReading {reading with [$position position, $head (head with [$part part])]}.
 
 # A reading that needs more bytes, without the ones that it used.
-core {HttpsReading $reading waiting for more} HttpsProgress {
+The {HttpsReading $reading waiting for more} HttpsProgress {
   HttpsProgress [
     $more (reading with [$waiting ((reading $waiting) without first (reading $position)), $position 0])
   ]
 }.
 
-core {progress of HttpsReading $reading before its head} HttpsProgress {
+The {progress of HttpsReading $reading before its head} HttpsProgress {
   reading $waiting → waiting.
   (head end in waiting from 0) match [
     $none {
@@ -583,7 +583,7 @@ core {progress of HttpsReading $reading before its head} HttpsProgress {
   ]
 }.
 
-core {hexadecimal size in U8String $line} NaturalNumber? {
+The {hexadecimal size in U8String $line} NaturalNumber? {
   # An extension can come after `;`.
   ((List of Char) of (lowercase of ((line split by ";") at 0))) stripped where {_ is a blank of a header} → characters.
   length of characters → count.
@@ -596,7 +596,7 @@ core {hexadecimal size in U8String $line} NaturalNumber? {
 }.
 
 # Goes on after the line with the size of a piece.
-core {
+The {
   progress of HttpsReading $reading at NaturalNumber $next after the size U8String $line of ResponseHead $head
 } HttpsProgress {
   (hexadecimal size in line) match [
@@ -617,7 +617,7 @@ core {
 }.
 
 # Goes on with a line between the pieces of a body.
-core {
+The {
   progress of HttpsReading $reading at the line for BodyPart $part of ResponseHead $head
 } HttpsProgress {
   reading $waiting → waiting.
@@ -652,10 +652,10 @@ core {
   ]
 }.
 
-core {the smaller of NaturalNumber $first and NaturalNumber $second} NaturalNumber {(first less than second) match [$true {first}, $false {second}]}.
+The {the smaller of NaturalNumber $first and NaturalNumber $second} NaturalNumber {(first less than second) match [$true {first}, $false {second}]}.
 
 # Goes on with the bytes that arrived.
-core {progress of HttpsReading $reading} HttpsProgress {
+The {progress of HttpsReading $reading} HttpsProgress {
   (reading $head) match [
     $none {progress of reading before its head},
     $some {
@@ -717,10 +717,10 @@ core {progress of HttpsReading $reading} HttpsProgress {
   ]
 }.
 
-core {progress of HttpsReading $reading with (byte list) $arrived} HttpsProgress {progress of (reading with [$waiting ((reading $waiting) followed by arrived)])}.
+The {progress of HttpsReading $reading with (byte list) $arrived} HttpsProgress {progress of (reading with [$waiting ((reading $waiting) followed by arrived)])}.
 
 # What an answer is when the connection ends.
-core {end of HttpsReading $reading} HttpsProgress {
+The {end of HttpsReading $reading} HttpsProgress {
   (reading $head) match [
     $none {wrong form "the connection ended before its answer"},
     $some {
@@ -735,9 +735,9 @@ core {end of HttpsReading $reading} HttpsProgress {
 
 # --- The connection ---
 
-core {rest of (List of U8String) $addresses} (List of U8String) {addresses without first 1}.
+The {rest of (List of U8String) $addresses} (List of U8String) {addresses without first 1}.
 
-core {no address of U8String $host} SystemError {
+The {no address of U8String $host} SystemError {
   SystemError [
     $operation "connect",
     $subject host,
@@ -747,7 +747,7 @@ core {no address of U8String $host} SystemError {
 }.
 
 # Connects to the first address of a host that answers, or gives the problem of the last one.
-shell {
+To {
   connect to one of (List of U8String) $addresses at (port number) $remotePort after SystemError $problem
 } (Result of SystemStream or SystemError) {
   (first of addresses) match [
@@ -761,13 +761,13 @@ shell {
   ]
 }.
 
-core {no answer because HttpsCause $cause} (Result of HttpsResponse or HttpsCause) {failed with cause}.
+The {no answer because HttpsCause $cause} (Result of HttpsResponse or HttpsCause) {failed with cause}.
 
-core {no answer because SystemError $problem} (Result of HttpsResponse or HttpsCause) {failed with (HttpsCause [$connection problem])}.
+The {no answer because SystemError $problem} (Result of HttpsResponse or HttpsCause) {failed with (HttpsCause [$connection problem])}.
 
-core {progress of HttpsReading $reading after (byte list)? $arrived} HttpsProgress {arrived match [$none {end of reading}, $some {progress of reading with _}]}.
+The {progress of HttpsReading $reading after (byte list)? $arrived} HttpsProgress {arrived match [$none {end of reading}, $some {progress of reading with _}]}.
 
-shell {read HttpsReading $reading from SystemStream $connection} (Result of HttpsResponse or HttpsCause) {
+To {read HttpsReading $reading from SystemStream $connection} (Result of HttpsResponse or HttpsCause) {
   next bytes of connection; match [
     $failed {no answer because _},
     $succeeded {
@@ -783,22 +783,22 @@ shell {read HttpsReading $reading from SystemStream $connection} (Result of Http
 # Why a body did not go out: the connection failed, or the file.
 Sum [$connection SystemError, $file SystemError, $short NaturalNumber] → SendingProblem.
 
-core {sent} (Result of Nothing or SendingProblem) {[$succeeded nothing]}.
+The {sent} (Result of Nothing or SendingProblem) {[$succeeded nothing]}.
 
-core {not sent because of the connection SystemError $problem} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$connection problem])}.
+The {not sent because of the connection SystemError $problem} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$connection problem])}.
 
-core {not sent because of the file SystemError $problem} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$file problem])}.
+The {not sent because of the file SystemError $problem} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$file problem])}.
 
-core {not sent because NaturalNumber $count bytes are missing} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$short count])}.
+The {not sent because NaturalNumber $count bytes are missing} (Result of Nothing or SendingProblem) {failed with (SendingProblem [$short count])}.
 
-core {(byte list) $piece within NaturalNumber $left bytes} (byte list) {first left of piece}.
+The {(byte list) $piece within NaturalNumber $left bytes} (byte list) {first left of piece}.
 
-core {NaturalNumber $left without (byte list) $piece} NaturalNumber {(left minus (length of (piece within left bytes)))!}.
+The {NaturalNumber $left without (byte list) $piece} NaturalNumber {(left minus (length of (piece within left bytes)))!}.
 
-core {nothing is left of NaturalNumber $left} Boolean {left equals 0}.
+The {nothing is left of NaturalNumber $left} Boolean {left equals 0}.
 
 # Sends the next bytes of a file until there are enough of them.
-shell {
+To {
   send NaturalNumber $left bytes of SystemStream $file through SystemStream $connection
 } (Result of Nothing or SendingProblem) {
   (nothing is left of left) match [
@@ -823,16 +823,16 @@ shell {
   ]
 }.
 
-shell {send HttpsFile $sent through SystemStream $connection} (Result of Nothing or SendingProblem) {
+To {send HttpsFile $sent through SystemStream $connection} (Result of Nothing or SendingProblem) {
   open file (sent $path) to read; match [
     $failed {not sent because of the file _},
     $succeeded {send (sent $size) bytes of _ through connection}
   ]
 }.
 
-core {rest of (List of HttpsPiece) $pieces} (List of HttpsPiece) {pieces without first 1}.
+The {rest of (List of HttpsPiece) $pieces} (List of HttpsPiece) {pieces without first 1}.
 
-shell {send HttpsPiece $piece through SystemStream $connection} (Result of Nothing or SendingProblem) {
+To {send HttpsPiece $piece through SystemStream $connection} (Result of Nothing or SendingProblem) {
   piece match [
     $file {send _ through connection},
     $bytes {
@@ -841,7 +841,7 @@ shell {send HttpsPiece $piece through SystemStream $connection} (Result of Nothi
   ]
 }.
 
-shell {send each of (List of HttpsPiece) $pieces through SystemStream $connection} (Result of Nothing or SendingProblem) {
+To {send each of (List of HttpsPiece) $pieces through SystemStream $connection} (Result of Nothing or SendingProblem) {
   (first of pieces) match [
     $none {sent},
     $some {
@@ -853,7 +853,7 @@ shell {send each of (List of HttpsPiece) $pieces through SystemStream $connectio
   ]
 }.
 
-shell {send HttpsRequest $request through SystemStream $connection} (Result of Nothing or SendingProblem) {
+To {send HttpsRequest $request through SystemStream $connection} (Result of Nothing or SendingProblem) {
   written request → written.
   write (written $start) to connection; match [
     $failed {not sent because of the connection _},
@@ -861,14 +861,14 @@ shell {send HttpsRequest $request through SystemStream $connection} (Result of N
   ]
 }.
 
-core {missing NaturalNumber $count bytes} HttpsCause {
+The {missing NaturalNumber $count bytes} HttpsCause {
   HttpsCause [
     $form (["the file of the request ended ", U8String of count, " bytes too soon"] separated by "")
   ]
 }.
 
 # Sends a request and reads its answer through a connection that is encrypted already.
-shell {
+To {
   ask HttpsRequest $request within HttpsLimits $limits through SystemStream $connection
 } (Result of HttpsResponse or HttpsCause) {
   reading of the answer to request within limits → reading.
@@ -893,14 +893,14 @@ shell {
   ]
 }.
 
-core {HttpsResponse $response through SystemEncryption $agreed} (Result of HttpsResponse or HttpsCause) {succeeded with (response with [$warning (warning about agreed)])}.
+The {HttpsResponse $response through SystemEncryption $agreed} (Result of HttpsResponse or HttpsCause) {succeeded with (response with [$warning (warning about agreed)])}.
 
 # How a connection gets encrypted, such as `{encrypt _ for host "www.example.com"}`.
-core {way to encrypt} Type {
+The {way to encrypt} Type {
   ShellBlock [$input SystemStream, $result (Result of SystemEncryption or SystemError)]
 }.
 
-shell {
+To {
   exchange HttpsRequest $request within HttpsLimits $limits through SystemStream $connection encrypting with (way to encrypt) $protection
 } (Result of HttpsResponse or HttpsCause) {
   protection of connection; match [
@@ -912,7 +912,7 @@ shell {
   ]
 }.
 
-shell {
+To {
   exchange HttpsRequest $request within HttpsLimits $limits encrypting with (way to encrypt) $protection
 } (Result of HttpsResponse or HttpsCause) {
   request $address → address.
@@ -927,7 +927,7 @@ shell {
   ]
 }.
 
-core {
+The {
   answer (Result of (Result of HttpsResponse or HttpsCause) or TimeLimit) $given to HttpsRequest $request
 } (Result of HttpsResponse or HttpsProblem) {
   given match [$failed {no answer because (HttpsCause [$late _])}, $succeeded {_}] → answered.
@@ -937,23 +937,23 @@ core {
   ]
 }.
 
-core {host for HttpsRequest $request} U8String {(request $address) $host}.
+The {host for HttpsRequest $request} U8String {(request $address) $host}.
 
 # Sends a request and gives its answer.
-shell {answer to HttpsRequest $request within HttpsLimits $limits} (Result of HttpsResponse or HttpsProblem) {
+To {answer to HttpsRequest $request within HttpsLimits $limits} (Result of HttpsResponse or HttpsProblem) {
   answer to request within limits encrypting with {encrypt _ for host (host for request)}
 }.
 
 # Sends a request to a public site and gives its answer. Most public sites do not have ML-KEM-1024 yet, so this also takes the keys of
 # X25519MLKEM768, which are weaker, and then the answer has a `$warning`. A site with better keys still gets them.
-shell {answer to HttpsRequest $request within HttpsLimits $limits from a public site} (Result of HttpsResponse or HttpsProblem) {
+To {answer to HttpsRequest $request within HttpsLimits $limits from a public site} (Result of HttpsResponse or HttpsProblem) {
   answer to request within limits encrypting with {encrypt _ for host (host for request) even with x25519mlkem768}
 }.
 
 # Sends a request through a connection that the caller encrypts in another way than `encrypt _ for host _`. Only a host that cannot do better needs
 # it: `{encrypt _ for host "login.example.com" even with secp384r1}` takes weaker keys. Write the name of the host there and not one that
 # comes from outside, since the certificate of the other side has to be for that name.
-shell {
+To {
   answer to HttpsRequest $request within HttpsLimits $limits encrypting with (way to encrypt) $protection
 } (Result of HttpsResponse or HttpsProblem) {
   async {exchange request within limits encrypting with protection} → working.

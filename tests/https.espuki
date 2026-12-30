@@ -17,7 +17,7 @@ Struct [
   $fileName U8String
 ] → OrderedPart.
 
-core {part OrderedPart $ordered} FormPart {
+The {part OrderedPart $ordered} FormPart {
   (ordered $text) match [
     $some {FormPart [$name (ordered $name), $value [$text _]]},
     $none {
@@ -51,7 +51,7 @@ Struct [
   $isPublic Boolean
 ] → Order.
 
-core {order in (List of U8String) $arguments} (Result of Order) {
+The {order in (List of U8String) $arguments} (Result of Order) {
   (first of arguments) match [
     $none {failed because "The program needs a request."},
     $some {json value of _; then {value of Order in _}}
@@ -60,7 +60,7 @@ core {order in (List of U8String) $arguments} (Result of Order) {
 
 input {order of this run} (Result of Order) {order in (program arguments)}.
 
-core {request of Order $order} HttpsRequest {
+The {request of Order $order} HttpsRequest {
   (order $headers) fold from ((order $method) request to (order $url)) {(_ $accumulated) with header ((_ $item) $name) ((_ $item) $value)} → plain.
   (order $form) match [$none {plain}, $some {plain with form _}] → formed.
   (order $json) match [$none {formed}, $some {formed with json (json from _)}] → written.
@@ -78,7 +78,7 @@ core {request of Order $order} HttpsRequest {
   (order $token) match [$none {signed}, $some {signed with token _}]
 }.
 
-core {limits of Order $order} HttpsLimits {HttpsLimits [$milliseconds (order $milliseconds), $bytes (order $bytes)]}.
+The {limits of Order $order} HttpsLimits {HttpsLimits [$milliseconds (order $milliseconds), $bytes (order $bytes)]}.
 
 # What the test reads: the status with the headers and the characters of the body, or the message of the problem.
 Struct [
@@ -92,7 +92,7 @@ Struct [$message U8String, $isTemporary Boolean] → SeenProblem.
 
 Sum [$answered SeenResponse, $problem SeenProblem] → Seen.
 
-core {seen (Result of HttpsResponse or HttpsProblem) $given} Seen {
+The {seen (Result of HttpsResponse or HttpsProblem) $given} Seen {
   given match [
     $succeeded {
       Seen [
@@ -112,11 +112,11 @@ core {seen (Result of HttpsResponse or HttpsProblem) $given} Seen {
   ]
 }.
 
-core {line for Seen $seen} TerminalText {TerminalText of ((json from seen) $text)}.
+The {line for Seen $seen} TerminalText {TerminalText of ((json from seen) $text)}.
 
-core {file of certificates U8String $path} FilePath {FilePath of path}.
+The {file of certificates U8String $path} FilePath {FilePath of path}.
 
-shell {main} Nothing {
+To {main} Nothing {
   order of this run; match [$failed {throw (_ $message)}, $succeeded {_}] → order.
   (order $certificates) match [
     $none {

@@ -18,14 +18,14 @@ import "https:https.espuki".
 import "results".
 
 # What the service says, or why there is nothing to show.
-core {things in HttpsResponse $response} (Result of TerminalText) {
+The {things in HttpsResponse $response} (Result of TerminalText) {
   ((response $status) equals 200) match [
     $true {text of response; match [$failed {failed with _}, $succeeded {succeeded with (TerminalText of _)}]},
     $false {failed because "The service does not have the things."}
   ]
 }.
 
-shell {main} Nothing {
+To {main} Nothing {
   answer to ((get "https://api.example.com/things?page=2") with token "the token") within (usual limits) from a public site; match [
     $failed {throw (message of _)},
     $succeeded {things in _; match [$failed {throw (_ $message)}, $succeeded {print _}]}
